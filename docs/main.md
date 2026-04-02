@@ -8,7 +8,7 @@
 **Developed at:** LabXIII Ltd (UK)  
 **Date:** April 2, 2026
 
-![Project Logo](main/logo.png) ![University Logo](../pic/logo.png)
+![Project Logo](main/logo.png) ![University Logo](../docs/pic/logo.png)
 
 ## Abstract
 This report outlines the development and architectural framework of a novel system termed "Semantic Remote Control" (SRC). The project achieves comprehensive artificial intelligence (AI) control over computational hardware from initial power-on sequences before the presence of an operating system to high-level application orchestration. By leveraging a custom hardware interface constructed on a Raspberry Pi Zero running PiKVM v2, the AI decision layer operates autonomously in out-of-band environments, interpreting high-level semantic goals to navigate BIOS menus, provision operating systems, and interact with user interfaces via hardware-level video, keyboard, and mouse signals.
