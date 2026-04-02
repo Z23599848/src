@@ -1,0 +1,477 @@
+import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import path from "node:path";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const OPENAPI_PATH = path.join(__dirname, "openapi.json");
+const TRUE = new Set(["1", "true", "yes", "on"]);
+const FALSE = new Set(["0", "false", "no", "off"]);
+
+class HttpError extends Error {
+  constructor(message, status = 400, details = {}) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+const boolish = (value, fallback = false) => {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value !== "string") return fallback;
+  const v = value.trim().toLowerCase();
+  if (TRUE.has(v)) return true;
+  if (FALSE.has(v)) return false;
+  return fallback;
+};
+
+const optionalBool = (value) => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (TRUE.has(v)) return true;
+    if (FALSE.has(v)) return false;
+  }
+  throw new HttpError("Expected a boolean field");
+};
+
+const intish = (value, fallback) => {
+  const n = Number.parseInt(String(value ?? ""), 10);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const stringy = (value, name, max = 256) => {
+  if (typeof value !== "string" || !value.trim()) throw new HttpError(`${name} must be a non-empty string`);
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw new HttpError(`${name} must be <= ${max} characters`);
+  return trimmed;
+};
+
+const integer = (value, name, min = undefined, max = undefined) => {
+  if (!Number.isInteger(value)) throw new HttpError(`${name} must be an integer`);
+  if (min !== undefined && value < min) throw new HttpError(`${name} must be >= ${min}`);
+  if (max !== undefined && value > max) throw new HttpError(`${name} must be <= ${max}`);
+  return value;
+};
+
+const optionalInt = (value, name, min = undefined, max = undefined) =>
+  value === undefined || value === null ? undefined : integer(value, name, min, max);
+
+function json(res, status, payload) {
+  const body = Buffer.from(JSON.stringify(payload, null, 2));
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": body.length,
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+async function readJson(req, limit = 64 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > limit) throw new HttpError(`Request body exceeds ${limit} bytes`, 413);
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch (error) {
+    throw new HttpError(`Invalid JSON body: ${error.message}`);
+  }
+}
+
+const isPrivateV4 = (host) => {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
+  const p = host.split(".").map((n) => Number.parseInt(n, 10));
+  if (p.some((n) => n < 0 || n > 255)) return false;
+  return (
+    p[0] === 10 ||
+    p[0] === 127 ||
+    (p[0] === 192 && p[1] === 168) ||
+    (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+    (p[0] === 100 && p[1] >= 64 && p[1] <= 127)
+  );
+};
+
+const isPrivateHost = (host) => {
+  const h = host.trim().toLowerCase();
+  return (
+    h === "localhost" ||
+    h === "::1" ||
+    h.endsWith(".local") ||
+    h.endsWith(".lan") ||
+    h.endsWith(".internal") ||
+    h.endsWith(".home.arpa") ||
+    h.endsWith(".ts.net") ||
+    h.startsWith("fc") ||
+    h.startsWith("fd") ||
+    isPrivateV4(h)
+  );
+};
+
+function loadConfig(env = process.env) {
+  let baseUrl;
+  try {
+    baseUrl = new URL(env.PIKVM_BASE_URL || "");
+  } catch {
+    throw new HttpError("PIKVM_BASE_URL is required and must be a valid URL", 500);
+  }
+  if (!["http:", "https:"].includes(baseUrl.protocol)) throw new HttpError("PIKVM_BASE_URL must use http or https", 500);
+  if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/";
+
+  const cfg = {
+    baseUrl,
+    username: env.PIKVM_USERNAME?.trim(),
+    password: env.PIKVM_PASSWORD?.trim(),
+    totpSecret: env.PIKVM_TOTP_SECRET?.trim() || "",
+    insecureTls: boolish(env.PIKVM_INSECURE_TLS, false),
+    allowPublicHost: boolish(env.PIKVM_ALLOW_PUBLIC_HOST, false),
+    allowPower: boolish(env.PIKVM_ALLOW_POWER, false),
+    host: env.BRIDGE_HOST?.trim() || "127.0.0.1",
+    port: intish(env.BRIDGE_PORT, 8787),
+    token: env.BRIDGE_TOKEN?.trim() || randomBytes(24).toString("hex"),
+    tokenGenerated: !env.BRIDGE_TOKEN?.trim(),
+    maxTextChars: intish(env.BRIDGE_MAX_TEXT_CHARS, 500),
+    timeoutMs: intish(env.PIKVM_REQUEST_TIMEOUT_MS, 15000),
+  };
+
+  if (!cfg.username) throw new HttpError("PIKVM_USERNAME is required", 500);
+  if (!cfg.password) throw new HttpError("PIKVM_PASSWORD is required", 500);
+  if (!cfg.allowPublicHost && !isPrivateHost(cfg.baseUrl.hostname)) {
+    throw new HttpError(
+      `Refusing public PiKVM host '${cfg.baseUrl.hostname}'. Use VPN/private access first or set PIKVM_ALLOW_PUBLIC_HOST=true to override.`,
+      500,
+    );
+  }
+  return cfg;
+}
+
+function decodeBase32(secret) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = secret.toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = "";
+  for (const ch of clean) {
+    const index = alphabet.indexOf(ch);
+    if (index < 0) throw new HttpError("PIKVM_TOTP_SECRET is not valid base32", 500);
+    bits += index.toString(2).padStart(5, "0");
+  }
+  const bytes = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(Number.parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+
+function totp(secret, epoch = Math.floor(Date.now() / 1000)) {
+  const counter = Math.floor(epoch / 30);
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(counter));
+  const digest = createHmac("sha1", decodeBase32(secret)).update(msg).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const code =
+    ((digest[offset] & 0x7f) << 24) |
+    ((digest[offset + 1] & 0xff) << 16) |
+    ((digest[offset + 2] & 0xff) << 8) |
+    (digest[offset + 3] & 0xff);
+  return String(code % 1_000_000).padStart(6, "0");
+}
+
+const upstreamPassword = (cfg) => (cfg.totpSecret ? `${cfg.password}${totp(cfg.totpSecret)}` : cfg.password);
+
+function upstreamUrl(cfg, route, query = {}) {
+  const url = new URL(cfg.baseUrl.toString());
+  const base = cfg.baseUrl.pathname.replace(/\/+$/, "");
+  const child = route.replace(/^\/+/, "");
+  url.pathname = `${base}/${child}`.replace(/\/{2,}/g, "/");
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === "") continue;
+    url.searchParams.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  }
+  return url;
+}
+
+function requestPiKvm(cfg, method, route, { query, body, headers } = {}) {
+  const url = upstreamUrl(cfg, route, query);
+  const transport = url.protocol === "https:" ? https : http;
+  const raw = typeof body === "string" ? Buffer.from(body, "utf8") : Buffer.isBuffer(body) ? body : undefined;
+  const requestHeaders = {
+    "X-KVMD-User": cfg.username,
+    "X-KVMD-Passwd": upstreamPassword(cfg),
+    "User-Agent": "pikvm-agent-bridge/1.0",
+    ...headers,
+  };
+  if (raw && !requestHeaders["Content-Length"]) requestHeaders["Content-Length"] = raw.length;
+
+  return new Promise((resolve, reject) => {
+    const req = transport.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || (url.protocol === "https:" ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: requestHeaders,
+        rejectUnauthorized: !cfg.insecureTls,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          const payload = Buffer.concat(chunks);
+          const status = res.statusCode || 500;
+          if (status >= 400) {
+            reject(new HttpError("PiKVM request failed", status < 500 ? 502 : status, { route, status, body: payload.toString("utf8") }));
+            return;
+          }
+          resolve({ status, headers: res.headers, body: payload, type: String(res.headers["content-type"] || "") });
+        });
+      },
+    );
+    req.setTimeout(cfg.timeoutMs, () => req.destroy(new HttpError("PiKVM request timed out", 504, { route })));
+    req.on("error", (error) => reject(error instanceof HttpError ? error : new HttpError(error.message, 502, { route })));
+    if (raw) req.write(raw);
+    req.end();
+  });
+}
+
+async function jsonPiKvm(cfg, method, route, options = {}) {
+  const response = await requestPiKvm(cfg, method, route, options);
+  try {
+    return JSON.parse(response.body.toString("utf8"));
+  } catch (error) {
+    throw new HttpError(`PiKVM returned invalid JSON: ${error.message}`, 502, { route });
+  }
+}
+
+function bridgeAuthOk(req, res, cfg) {
+  if (req.url === "/health" || req.url === "/openapi.json") return true;
+  const auth = String(req.headers.authorization || "");
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : String(req.headers["x-bridge-token"] || "").trim();
+  const a = Buffer.from(token);
+  const b = Buffer.from(cfg.token);
+  if (!token || a.length !== b.length || !timingSafeEqual(a, b)) {
+    json(res, 401, { ok: false, error: "Missing or invalid bearer token" });
+    return false;
+  }
+  return true;
+}
+
+const keysArg = (value) =>
+  Array.isArray(value)
+    ? value.map((item) => stringy(item, "keys[]", 64))
+    : stringy(value, "keys", 256).split(",").map((item) => stringy(item, "keys", 64));
+
+export function createServer(cfg = loadConfig()) {
+  return http.createServer(async (req, res) => {
+    try {
+      if (!req.url) throw new HttpError("Missing request URL");
+      if (!bridgeAuthOk(req, res, cfg)) return;
+      const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
+
+      if (url.pathname === "/") {
+        json(res, 200, {
+          ok: true,
+          service: "pikvm-agent-bridge",
+          routes: ["/health", "/openapi.json", "/state", "/snapshot", "/ocr", "/type", "/shortcut", "/key", "/mouse/button", "/mouse/move", "/mouse/relative", "/mouse/wheel", "/hid/reset", "/hid/connected", "/power"],
+        });
+        return;
+      }
+
+      if (url.pathname === "/openapi.json") {
+        const body = fs.readFileSync(OPENAPI_PATH);
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Length": body.length, "Cache-Control": "no-store" });
+        res.end(body);
+        return;
+      }
+
+      if (url.pathname === "/health" && req.method === "GET") {
+        const auth = await requestPiKvm(cfg, "GET", "/api/auth/check");
+        json(res, 200, {
+          ok: true,
+          bridge: { host: cfg.host, port: cfg.port, token_generated: cfg.tokenGenerated, allow_power: cfg.allowPower, allow_public_host: cfg.allowPublicHost },
+          upstream: { base_url: cfg.baseUrl.toString(), authenticated: auth.status === 200 },
+        });
+        return;
+      }
+
+      if (url.pathname === "/state" && req.method === "GET") {
+        const [info, hid, streamer, atx] = await Promise.all([
+          jsonPiKvm(cfg, "GET", "/api/info", { query: { fields: "auth,hw,meta,system" } }),
+          jsonPiKvm(cfg, "GET", "/api/hid"),
+          jsonPiKvm(cfg, "GET", "/api/streamer"),
+          jsonPiKvm(cfg, "GET", "/api/atx"),
+        ]);
+        json(res, 200, { ok: true, info: info.result ?? {}, hid: hid.result ?? {}, streamer: streamer.result ?? {}, atx: atx.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/snapshot" && req.method === "GET") {
+        const response = await requestPiKvm(cfg, "GET", "/api/streamer/snapshot", {
+          query: {
+            preview: url.searchParams.get("preview") ?? "true",
+            allow_offline: url.searchParams.get("allow_offline") ?? "true",
+            preview_quality: url.searchParams.get("preview_quality") ?? "70",
+            preview_max_width: url.searchParams.get("preview_max_width") ?? "1440",
+            preview_max_height: url.searchParams.get("preview_max_height") ?? "900",
+          },
+        });
+        res.writeHead(200, { "Content-Type": response.type || "image/jpeg", "Content-Length": response.body.length, "Cache-Control": "no-store" });
+        res.end(response.body);
+        return;
+      }
+
+      if (url.pathname === "/ocr" && req.method === "POST") {
+        const body = await readJson(req, 16 * 1024);
+        const langs = body.langs ? (Array.isArray(body.langs) ? body.langs : [body.langs]) : ["eng"];
+        const response = await requestPiKvm(cfg, "GET", "/api/streamer/snapshot", {
+          query: {
+            ocr: true,
+            allow_offline: body.allow_offline ?? true,
+            ocr_langs: langs.map((item) => stringy(item, "langs[]", 16)),
+            ocr_left: optionalInt(body.left, "left", 0),
+            ocr_top: optionalInt(body.top, "top", 0),
+            ocr_right: optionalInt(body.right, "right", 0),
+            ocr_bottom: optionalInt(body.bottom, "bottom", 0),
+          },
+        });
+        json(res, 200, { ok: true, text: response.body.toString("utf8"), langs });
+        return;
+      }
+
+      if (url.pathname === "/type" && req.method === "POST") {
+        const body = await readJson(req, cfg.maxTextChars * 4 + 8192);
+        const text = stringy(body.text, "text", cfg.maxTextChars);
+        const delay = body.delay === undefined ? undefined : Number(body.delay);
+        if (delay !== undefined && (!Number.isFinite(delay) || delay < 0 || delay > 5)) throw new HttpError("delay must be between 0 and 5 seconds");
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/print", {
+          query: {
+            keymap: body.keymap ? stringy(body.keymap, "keymap", 32) : undefined,
+            slow: optionalBool(body.slow),
+            delay,
+            limit: body.limit === undefined ? text.length : integer(body.limit, "limit", 1, cfg.maxTextChars),
+          },
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+          body: text,
+        });
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/shortcut" && req.method === "POST") {
+        const body = await readJson(req, 16 * 1024);
+        const keys = keysArg(body.keys);
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/events/send_shortcut", { query: { keys } });
+        json(res, 200, { ok: true, keys, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/key" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/events/send_key", {
+          query: {
+            key: stringy(body.key, "key", 64),
+            state: optionalBool(body.state),
+            finish: body.finish === undefined ? true : optionalBool(body.finish),
+          },
+        });
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/mouse/button" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/events/send_mouse_button", {
+          query: { button: stringy(body.button, "button", 16), state: optionalBool(body.state) },
+        });
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/mouse/move" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/events/send_mouse_move", {
+          query: { to_x: integer(body.to_x, "to_x"), to_y: integer(body.to_y, "to_y") },
+        });
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/mouse/relative" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/events/send_mouse_relative", {
+          query: { delta_x: integer(body.delta_x, "delta_x"), delta_y: integer(body.delta_y, "delta_y") },
+        });
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/mouse/wheel" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/events/send_mouse_wheel", {
+          query: { delta_x: integer(body.delta_x, "delta_x"), delta_y: integer(body.delta_y, "delta_y") },
+        });
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/hid/reset" && req.method === "POST") {
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/reset");
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/hid/connected" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const connected = optionalBool(body.connected);
+        if (connected === undefined) throw new HttpError("connected is required");
+        const response = await jsonPiKvm(cfg, "POST", "/api/hid/set_connected", { query: { connected } });
+        json(res, 200, { ok: true, connected, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/power" && req.method === "POST") {
+        if (!cfg.allowPower) throw new HttpError("Power control is disabled. Set PIKVM_ALLOW_POWER=true to enable it.", 403);
+        const body = await readJson(req, 8 * 1024);
+        const action = stringy(body.action, "action", 16);
+        if (!new Set(["on", "off", "off_hard", "reset_hard"]).has(action)) {
+          throw new HttpError("action must be one of: on, off, off_hard, reset_hard");
+        }
+        const response = await jsonPiKvm(cfg, "POST", "/api/atx/power", { query: { action, wait: optionalBool(body.wait) } });
+        json(res, 200, { ok: true, action, result: response.result ?? {} });
+        return;
+      }
+
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, { "Cache-Control": "no-store" });
+        res.end();
+        return;
+      }
+
+      json(res, 404, { ok: false, error: "Route not found" });
+    } catch (error) {
+      json(res, error.status || 500, { ok: false, error: error.message, ...(error.details ? { details: error.details } : {}) });
+    }
+  });
+}
+
+function start() {
+  const cfg = loadConfig();
+  const server = createServer(cfg);
+  server.listen(cfg.port, cfg.host, () => {
+    console.log(`pikvm-agent-bridge listening on http://${cfg.host}:${cfg.port}`);
+    console.log(`PiKVM upstream: ${cfg.baseUrl.toString()}`);
+    console.log(`Bearer token: ${cfg.token}`);
+    if (cfg.tokenGenerated) console.log("BRIDGE_TOKEN was not set, so this process generated a temporary one.");
+    if (cfg.insecureTls) console.log("Warning: PIKVM_INSECURE_TLS=true disables upstream TLS verification.");
+    if (cfg.allowPublicHost) console.log("Warning: PIKVM_ALLOW_PUBLIC_HOST=true allows a public PiKVM host.");
+    if (!cfg.allowPower) console.log("Power control is disabled by default.");
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) start();

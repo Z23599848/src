@@ -1,0 +1,118 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PiKVM Agent Bridge",
+    "version": "1.0.0",
+    "description": "A small local bridge for exposing a guarded PiKVM control surface to an authorized operator agent."
+  },
+  "servers": [
+    { "url": "http://127.0.0.1:8787" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer" }
+    }
+  },
+  "security": [
+    { "bearerAuth": [] }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "security": [],
+        "summary": "Check bridge and PiKVM auth state",
+        "responses": { "200": { "description": "Bridge is healthy" } }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "security": [],
+        "summary": "Return this OpenAPI document",
+        "responses": { "200": { "description": "OpenAPI JSON" } }
+      }
+    },
+    "/state": {
+      "get": {
+        "summary": "Get combined PiKVM state",
+        "responses": { "200": { "description": "State payload" } }
+      }
+    },
+    "/snapshot": {
+      "get": {
+        "summary": "Fetch a JPEG snapshot",
+        "responses": {
+          "200": {
+            "description": "JPEG snapshot",
+            "content": { "image/jpeg": {} }
+          }
+        }
+      }
+    },
+    "/ocr": {
+      "post": {
+        "summary": "Run OCR on a full frame or region",
+        "responses": { "200": { "description": "Recognized text" } }
+      }
+    },
+    "/type": {
+      "post": {
+        "summary": "Type text on the target machine",
+        "responses": { "200": { "description": "Text sent" } }
+      }
+    },
+    "/shortcut": {
+      "post": {
+        "summary": "Send a keyboard shortcut",
+        "responses": { "200": { "description": "Shortcut sent" } }
+      }
+    },
+    "/key": {
+      "post": {
+        "summary": "Send a single key event",
+        "responses": { "200": { "description": "Key sent" } }
+      }
+    },
+    "/mouse/button": {
+      "post": {
+        "summary": "Send a mouse button event",
+        "responses": { "200": { "description": "Mouse button sent" } }
+      }
+    },
+    "/mouse/move": {
+      "post": {
+        "summary": "Move the mouse to absolute coordinates",
+        "responses": { "200": { "description": "Mouse moved" } }
+      }
+    },
+    "/mouse/relative": {
+      "post": {
+        "summary": "Move the mouse by a relative offset",
+        "responses": { "200": { "description": "Mouse moved" } }
+      }
+    },
+    "/mouse/wheel": {
+      "post": {
+        "summary": "Send a wheel event",
+        "responses": { "200": { "description": "Wheel sent" } }
+      }
+    },
+    "/hid/reset": {
+      "post": {
+        "summary": "Reset HID state",
+        "responses": { "200": { "description": "HID reset" } }
+      }
+    },
+    "/hid/connected": {
+      "post": {
+        "summary": "Connect or disconnect HID devices",
+        "responses": { "200": { "description": "HID connected state changed" } }
+      }
+    },
+    "/power": {
+      "post": {
+        "summary": "Change ATX power state when explicitly enabled",
+        "responses": { "200": { "description": "Power action sent" } }
+      }
+    }
+  }
+}
