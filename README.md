@@ -76,6 +76,14 @@ Once attached, your LLM context will dynamically inject the following capabiliti
 ## 🛡 Security First
 **Do not hand agents raw PiKVM credentials!** Use the bridge as an intermediate safety layer. Limit power control toggles (`PIKVM_ALLOW_POWER`) to `false` when training or testing agents to prevent accidental hardware corruption. Prefer a secure tunnel (e.g., Tailscale) instead of exposing your PiKVM IP to the public internet.
 
+## 📸 Assembled Hardware Interface
+
+<div align="center">
+  <img src="docs/pic/src_pic1.jpg" width="30%" alt="Assembled Hardware View 1" />
+  <img src="docs/pic/src_pic2.jpg" width="30%" alt="Assembled Hardware View 2" />
+  <img src="docs/pic/src_pic3.jpg" width="30%" alt="Assembled Hardware View 3" />
+</div>
+
 ## 📚 Components & References
 
 This project is built using the following core hardware components and software tools:

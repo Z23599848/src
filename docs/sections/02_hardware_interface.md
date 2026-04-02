@@ -26,3 +26,11 @@ To ensure persistent out-of-band management and reliability, the architecture ut
   <img src="../pic/hdmi-to-csi-adapter-for-raspberry-pi-waveshare-wav-19137-29840051830979_800x.jpg" width="30%" alt="HDMI to CSI" />
   <img src="../pic/uninterruptible-power-supply-ups-hat-for-raspberry-pi-zero-waveshare-wav-19739-28764851863747_800x.jpg" width="30%" alt="UPS HAT" />
 </div>
+
+## Assembled Hardware Interface
+
+<div align="center">
+  <img src="../pic/src_pic1.jpg" width="30%" alt="Assembled Hardware View 1" />
+  <img src="../pic/src_pic2.jpg" width="30%" alt="Assembled Hardware View 2" />
+  <img src="../pic/src_pic3.jpg" width="30%" alt="Assembled Hardware View 3" />
+</div>
