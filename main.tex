@@ -1,0 +1,119 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\PassOptionsToPackage{dvipsnames,svgnames*,x11names*}{xcolor}
+
+\documentclass[11pt]{article}
+
+\usepackage{lmodern}
+\usepackage{amssymb,amsmath}
+\usepackage{ifxetex,ifluatex}
+
+\ifnum 0\ifxetex 1\fi\ifluatex 1\fi=0 % if pdftex
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp}
+\else
+  \usepackage{unicode-math}
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+
+\usepackage{parskip}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+  pdftitle={Semantic Remote Control: Hardware-Level AI Orchestration},
+  pdfauthor={Ali Ganji},
+  colorlinks=true,
+  linkcolor=Maroon,
+  filecolor=Maroon,
+  citecolor=Blue,
+  urlcolor=Blue
+}
+
+\urlstyle{same}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{fancyhdr}
+\usepackage{etoolbox}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{\thepage}
+\fancyhead[L]{Semantic Remote Control}
+\fancyhead[R]{A. Ganji}
+
+\title{Semantic Remote Control}
+
+\makeatletter
+\providecommand{\subtitle}[1]{
+  \apptocmd{\@title}{\par {\large #1 \par}}{}{}
+}
+\makeatother
+
+\subtitle{Hardware-Level AI Orchestration}
+\author{Ali Ganji (Z23599848)}
+\date{\today}
+
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+
+\vspace*{1.5cm}
+
+\includegraphics[width=0.50\textwidth]{main/logo.png}
+
+\vspace{1.5cm}
+
+{\Huge\bfseries Semantic Remote Control\par}
+
+\vspace{0.6cm}
+
+{\Large Hardware-Level AI Orchestration\par}
+
+\vspace{1.5cm}
+
+{\large \textbf{Final Year Project}\par}
+
+\vspace{1.5cm}
+
+{\large \textbf{Author:} Ali Ganji (Z23599848)\par}
+
+\vspace{0.5cm}
+
+{\large \textbf{Supervisor:} Dr. Sayed Pouria Talebi\par}
+
+\vspace{1.0cm}
+
+{\large \today\par}
+
+\vfill
+
+\end{center}
+\end{titlepage}
+
+\clearpage
+
+% TABLE OF CONTENTS
+\setcounter{tocdepth}{2}
+\tableofcontents
+
+\clearpage
+
+\begin{abstract}
+This report outlines the development and architectural framework of a novel system termed "Semantic Remote Control" (SRC). The project achieves comprehensive artificial intelligence (AI) control over computational hardware from initial power-on sequences before the presence of an operating system to high-level application orchestration. By leveraging a custom hardware interface constructed on a Raspberry Pi Zero running PiKVM v2, the AI decision layer operates autonomously in out-of-band environments, interpreting high-level semantic goals to navigate BIOS menus, provision operating systems, and interact with user interfaces via hardware-level video, keyboard, and mouse signals.
+\end{abstract}
+
+\clearpage
+
+\input{sections/01_introduction.tex}
+\input{sections/02_hardware_interface.tex}
+\input{sections/03_ai_decision_layer.tex}
+\input{sections/04_mcp_integration.tex}
+\input{sections/05_conclusion.tex}
+
+\end{document}
