@@ -93,7 +93,7 @@ This project is built using the following core hardware components and software 
 - [PiKVM v2 Documentation](https://docs.pikvm.org/v2/) - Core underlying KVM software suite.
 - [pgrok](https://github.com/pgrok/pgrok) - Poor man's ngrok for secure tunneling.
 - [LabXIII Ltd (UK)](https://find-and-update.company-information.service.gov.uk/company/16523432/officers) - Company Affiliation.
-- [LabXIII](labxiii.org) LabXIII website
+- [LabXIII](https://labxiii.org) LabXIII website
 
 ---
 
