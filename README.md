@@ -1,67 +1,84 @@
-# Semantic Remote Control
-## Hardware-Level AI Orchestration
+# Semantic Remote Control (SRC) — PiKVM MCP Server
+**Hardware-Level AI Orchestration**
 
-**Final Year Project**
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Author:** Ali Ganji (Z23599848)  
-**Supervisor:** Dr. Sayed Pouria Talebi  
-**Developed at:** LabXIII Ltd (UK)  
-**Date:** April 2, 2026
+Semantic Remote Control (SRC) is an open-source bridge and Model Context Protocol (MCP) server that empowers AI Agents (LLMs) to control completely air-gapped, pre-OS, or structurally offline environments using hardware-level video capture and HID (Keyboard/Mouse) emulation via a PiKVM setup.
 
-![Logo](main/logo.png)
-
-## Abstract
-This report outlines the development and architectural framework of a novel system termed "Semantic Remote Control" (SRC). The project achieves comprehensive artificial intelligence (AI) control over computational hardware from initial power-on sequences before the presence of an operating system to high-level application orchestration. By leveraging a custom hardware interface constructed on a Raspberry Pi Zero running PiKVM v2, the AI decision layer operates autonomously in out-of-band environments, interpreting high-level semantic goals to navigate BIOS menus, provision operating systems, and interact with user interfaces via hardware-level video, keyboard, and mouse signals.
+While conventional automation requires a functioning OS and network stack (SSH/API), **SRC acts at the physical layer**. It allows your LLM to:
+- Enter and navigate BIOS/UEFI menus visually.
+- Install Operating Systems from scratch.
+- Administer air-gapped systems utilizing pure screen OCR and USB inputs.
 
 ---
 
-## 1. Introduction
+## 🏗 Repository Structure
 
-The orchestration of computational resources typically requires a pre-existing underlying Operating System (OS) and dependent networking layers. Conventional configuration and management tools fail in bare-metal scenarios where the network stack or OS layer has not yet been initialized. This document introduces a paradigm designated as "Semantic Remote Control" (SRC), demonstrating an integration methodology that enables advanced Artificial Intelligence (AI) to interact directly with hardware states.
+This repository is structured for two primary audiences: developers deploying the MCP integration and researchers reading the architectural design.
 
-### Problem Statement
-Traditional automation scripts require explicitly defined sequences and depend on established state spaces (e.g., SSH environments or OS APIs). They are rigid and generally unsuitable for environments that are completely air-gapped, structurally offline, or unprovisioned. 
+- **`/pikvm-agent-bridge`**: A secure, local Node.js HTTP bridge. It exposes a minimal, safe control surface to your AI, preventing you from exposing root PiKVM credentials directly to agents.
+- **`/open-operator-pikvm-mcp`**: The standard stdio MCP Server. Connect this directly into any MCP-compatible agent (e.g., Claude Desktop, OpenHands) to supply it with physical interaction tools.
+- **`/docs`**: The full academic research documentation and final year project LaTeX files detailing the AI orchestration framework.
 
-### Proposed Solution
-The proposed SRC model mitigates these limitations through a goal-oriented execution framework combined with a hardware abstraction layer. Instead of scripting individual steps, an AI agent interprets high-level objectives and enacts them by translating its decisions into physical operations—such as video frame capture and subsequent HID (Human Interface Device) injections.
+---
 
-## 2. Hardware Interface Architecture
+## 🚀 Quick Start for Developers
 
-A foundational requirement for bare-metal control is out-of-band management capability. The SRC project implements this using a custom-built infrastructure centered around cost-effective Single Board Computers (SBCs).
+Integrating SRC into your LLM workflows involves a two-step architecture.
 
-### Raspberry Pi Zero and PiKVM v2
-The hardware foundation utilizes a Raspberry Pi Zero integrated with the PiKVM v2 software suite. PiKVM provides a robust platform for capturing HDMI/VGA video output and emulating keyboard and mouse inputs, essentially acting as an intelligent KVM (Keyboard, Video, Mouse) switch over IP.
+### 1. Launch the Local Bridge
+The bridge protects your raw PiKVM connection. Keep it bound to `localhost` to ensure the security of your hardware interface.
 
-### Physical Layer Interaction
-Key capabilities provided by the hardware layer include:
-- **Video Capture:** Continuous ingestion of physical display output, effectively granting visual access to the target machine's current state, including pre-boot and BIOS environments.
-- **HID Simulation:** USB emulation translates generated commands into legitimate system inputs, bypassing software restrictions and network limitations.
-- **Control Signals:** Integrated relay components permit physical governance over the hardware state, enabling hard power resets or manual startup procedures.
+```bash
+cd pikvm-agent-bridge
 
-Because all operations occur precisely at the hardware layer, the SRC system ensures operability independent of the state of the target's network connectivity or software functionality, rendering it highly applicable to air-gapped systems.
+# Configure your variables (see .env.example)
+export PIKVM_BASE_URL="https://pikvm.your-network.net"
+export PIKVM_USERNAME="admin"
+export PIKVM_PASSWORD="your-password"
+export BRIDGE_TOKEN="your-secret-local-token"
 
-## 3. AI Decision Layer
+# Start the bridge (Defaults to port 8787)
+node server.mjs
+```
 
-With the foundational KVM apparatus establishing sensory input and physical output capabilities, an advanced AI acts as the operational brain of the SRC. 
+### 2. Connect the MCP Server to Your Agent
+Your intelligent agent connects to the MCP server, which safely communicates with the local bridge. Use the JSON configuration below to attach the MCP server to standard clients like **Claude Desktop**:
 
-### Goal-Oriented Execution
-Unlike contemporary robotic process automation (RPA) tools that run rigidly scripted chronologies, the AI layer processes high-level semantic objectives. A user provides a generalized goal (e.g., "Install Ubuntu Server version 22.04 with a 50GB root partition"). The AI system assesses the current hardware state via the captured video frames, correlates the screen context, and autonomously establishes a sequence of requisite operations.
+```json
+{
+  "mcpServers": {
+    "semantic-remote-control": {
+      "command": "node",
+      "args": ["/absolute/path/to/src/open-operator-pikvm-mcp/mcp-server.mjs"],
+      "env": {
+        "PIKVM_BRIDGE_BASE_URL": "http://127.0.0.1:8787",
+        "PIKVM_BRIDGE_TOKEN": "your-secret-local-token"
+      }
+    }
+  }
+}
+```
 
-### Pre-OS and BIOS Navigation
-A major architectural triumph of this system is its ability to operate independently of the operating system. Because it has raw access to video frames and can emulate key presses (e.g., rapidly sending `F2` or `DEL` commands upon power stabilization), the AI can actively participate in the BIOS menu. It is capable of visually analyzing BIOS configurations, making decisions based on layout structures, adjusting boot priorities, and initiating OS installation sequences from attached media—all autonomously.
+---
 
-## 4. System Integration and Interface
+## 🛠 Available MCP Tools
 
-To operationalize the AI against the PiKVM architecture, an intermediate coordination software layer was established.
+Once attached, your LLM context will dynamically inject the following capabilities:
+- **`pikvm_get_state`** / **`pikvm_capture_snapshot`**: Take physical frame captures.
+- **`pikvm_ocr_screen`**: Extract localized text coordinates for precise clicking.
+- **`pikvm_type_text`** / **`pikvm_send_shortcut`** / **`pikvm_send_key`**: Emit hardware USB key events natively bypassing any firewall or login screen.
+- **`pikvm_mouse_move`** / **`pikvm_mouse_click`**: Emit generic cursor interactions.
+- **`pikvm_power_action`**: Execute ATX chassis power logic (e.g. hard reboot).
 
-### PiKVM API and the Model Context Protocol (MCP)
-The PiKVM stack exposes a RESTful API and WebSockets interface to facilitate programmatic intervention. This capability was wrapped within a Model Context Protocol (MCP) server. Standardizing the interface via MCP enables LLMs (Large Language Models) running externally to invoke contextualized actions seamlessly natively and interpret responses across distributed components.
+---
 
-### Antigravity and OpenAI UI Integration
-The encapsulated MCP service was directly imported into the "Antigravity" and OpenAI user interfaces. This bridges the gap between natural language prompts from an operator on a remote device and immediate hardware actions injected via the Raspberry Pi Zero infrastructure. The user interface allows remote control of any attached computer securely and effectively, leveraging bleeding-edge AI models to translate intention into keystrokes and pointer clicks over the network.
+## 🛡 Security First
+**Do not hand agents raw PiKVM credentials!** Use the bridge as an intermediate safety layer. Limit power control toggles (`PIKVM_ALLOW_POWER`) to `false` when training or testing agents to prevent accidental hardware corruption. Prefer a secure tunnel (e.g., Tailscale) instead of exposing your PiKVM IP to the public internet.
 
-## 5. Conclusion
+---
 
-The Semantic Remote Control (SRC) framework exhibits a definitive conceptual shift from scripted infrastructure automation towards dynamic, AI-driven machine interaction. By establishing physical presence synthetically utilizing a Raspberry Pi Zero and PiKVM v2, and then mapping that capability directly to an AI language model via MCP routing, the system can reliably govern isolated computational environments from pre-boot through complete OS configuration.
-
-This paradigm underscores the utility of "semantic instruction" acting below the software abstraction layer. The flexibility afforded by visual inference and simulated HID actions proposes significant academic and industrial implications for remote IT administration, air-gapped system maintenance, and fully autonomous infrastructure provisioning.
+### Project Affiliation
+*Project Developed by Ali Ganji (Z23599848)*  
+*Supervisor: Dr. Sayed Pouria Talebi*  
+*Developed at: LabXIII Ltd (UK)*
