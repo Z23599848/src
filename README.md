@@ -76,9 +76,26 @@ Once attached, your LLM context will dynamically inject the following capabiliti
 ## 🛡 Security First
 **Do not hand agents raw PiKVM credentials!** Use the bridge as an intermediate safety layer. Limit power control toggles (`PIKVM_ALLOW_POWER`) to `false` when training or testing agents to prevent accidental hardware corruption. Prefer a secure tunnel (e.g., Tailscale) instead of exposing your PiKVM IP to the public internet.
 
+## 📚 Components & References
+
+This project is built using the following core hardware components and software tools:
+- [Pimoroni Clipper HAT](https://learn.pimoroni.com/article/getting-started-with-clipper-hat) - LTE/4G connectivity.
+- [UPS HAT for Raspberry Pi Zero](https://thepihut.com/products/uninterruptible-power-supply-ups-hat-for-raspberry-pi-zero?variant=39964725969091&country=GB&currency=GBP) - Uninterruptible Power Supply context.
+- [Waveshare HDMI to CSI Adapter](https://www.waveshare.com/wiki/HDMI_to_CSI_Adapter) - Hardware-level video capture.
+- [PiKVM v2 Documentation](https://docs.pikvm.org/v2/) - Core underlying KVM software suite.
+- [pgrok](https://github.com/pgrok/pgrok) - Poor man's ngrok for secure tunneling.
+- [LabXIII Ltd (UK)](https://find-and-update.company-information.service.gov.uk/company/16523432/officers) - Company Affiliation.
+
 ---
 
 ### Project Affiliation
+
+<div align="center">
+  <img src="docs/main/logo.png" height="100" alt="Project Logo" />
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/pic/logo.png" height="100" alt="University Logo" />
+</div>
+
 *Project Developed by Ali Ganji (Z23599848)*  
 *Supervisor: Dr. Sayed Pouria Talebi*  
-*Developed at: LabXIII Ltd (UK)*
+*Developed at: [LabXIII Ltd (UK)](https://find-and-update.company-information.service.gov.uk/company/16523432/officers)*

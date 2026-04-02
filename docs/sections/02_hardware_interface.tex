@@ -14,3 +14,22 @@ Key capabilities provided by the hardware layer include:
 \end{itemize}
 
 Because all operations occur precisely at the hardware layer, the SRC system ensures operability independent of the state of the target's network connectivity or software functionality, rendering it highly applicable to air-gapped systems.
+
+\subsection{Supplementary Hardware Modules}
+To ensure persistent out-of-band management and reliability, the architecture utilizes additional dedicated components:
+
+\begin{itemize}
+    \item \textbf{Cellular Out-of-Band Network:} The \href{https://learn.pimoroni.com/article/getting-started-with-clipper-hat}{Pimoroni Clipper HAT} provides an independent LTE/4G route, utilizing tools like \href{https://github.com/pgrok/pgrok}{pgrok} for secure tunneling.
+    \item \textbf{Hardware Video Ingestion:} The \href{https://www.waveshare.com/wiki/HDMI_to_CSI_Adapter}{Waveshare HDMI to CSI Adapter} interfaces directly with the Pi Zero's camera port for low-latency physical screen capture.
+    \item \textbf{System Resilience:} A \href{https://thepihut.com/products/uninterruptible-power-supply-ups-hat-for-raspberry-pi-zero?variant=39964725969091&country=GB&currency=GBP}{UPS HAT for Raspberry Pi Zero} ensures the control node remains powered independently of the target host.
+\end{itemize}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.3\textwidth]{pic/clipper-hat-4.webp}
+    \hfill
+    \includegraphics[width=0.3\textwidth]{pic/hdmi-to-csi-adapter-for-raspberry-pi-waveshare-wav-19137-29840051830979_800x.jpg}
+    \hfill
+    \includegraphics[width=0.3\textwidth]{pic/uninterruptible-power-supply-ups-hat-for-raspberry-pi-zero-waveshare-wav-19739-28764851863747_800x.jpg}
+    \caption{Supplementary Hardware: Pimoroni Clipper LTE HAT, Waveshare HDMI to CSI Adapter, and UPS HAT.}
+\end{figure}
