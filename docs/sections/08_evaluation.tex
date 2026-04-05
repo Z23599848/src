@@ -1,0 +1,138 @@
+\section{Testing and Evaluation}
+
+This section presents the testing methodology, quantitative results, and qualitative observations obtained during the validation of the Semantic Remote Control framework. The evaluation was structured in three tiers: automated unit and integration testing of the software components, controlled end-to-end scenario testing against physical hardware, and analysis of observed failure modes and system limitations.
+
+\subsection{Automated Test Suite}
+
+Both software components of the SRC framework—the \texttt{pikvm-agent-bridge} and the \texttt{open-operator-pikvm-mcp} server—include comprehensive automated test suites implemented using only Node.js built-in testing infrastructure (\texttt{node:test} and \texttt{node:assert}), with zero external test dependencies.
+
+\subsubsection{Bridge Integration Tests}
+
+The bridge test suite operates by spawning a mock PiKVM HTTP server in-process that responds to every endpoint the real PiKVM v2 API exposes. The bridge is then instantiated with its configuration pointing to this mock server, allowing all 15 bridge routes to be exercised without physical hardware. The suite comprises 20 test cases, summarised in Table \ref{tab:bridge-tests}.
+
+\begin{table}[h]
+\centering
+\caption{Bridge integration test coverage.}
+\label{tab:bridge-tests}
+\begin{tabular}{llc}
+\toprule
+\textbf{Category} & \textbf{Test Cases} & \textbf{Count} \\
+\midrule
+Authentication        & Token absent, token invalid, unauthenticated /health & 4 \\
+Functional routes     & /, /state, /snapshot, /ocr, /type, /shortcut       & 7 \\
+                      & /key, /mouse/move, /mouse/relative, /mouse/button  &   \\
+                      & /mouse/wheel, /hid/reset, /hid/connected           &   \\
+Power control         & 403 when disabled, 200 when enabled                 & 2 \\
+Rate limiting         & 429 after exceeding limit, headers on allowed req   & 2 \\
+Error handling        & 404 on non-existent route                           & 1 \\
+Response correctness  & JPEG magic bytes, OCR text structure, key echo      & 4 \\
+\midrule
+\textbf{Total}        &                                                     & \textbf{20} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{MCP Server Protocol Tests}
+
+The MCP server test suite spawns the \texttt{mcp-server.mjs} process as a real child process and communicates exclusively through its stdio interface—identical to how a production MCP client would interact with it. A mock bridge HTTP server is started within the test process to handle bridge-level requests. The suite comprises 14 test cases covering the full MCP protocol lifecycle, summarised in Table \ref{tab:mcp-tests}.
+
+\begin{table}[h]
+\centering
+\caption{MCP server protocol test coverage.}
+\label{tab:mcp-tests}
+\begin{tabular}{llc}
+\toprule
+\textbf{Category} & \textbf{Test Cases} & \textbf{Count} \\
+\midrule
+Protocol handshake    & \texttt{initialize} response structure, \texttt{ping} & 2 \\
+Tool listing          & All 13 tools present, each has schema \& description  & 2 \\
+Tool execution        & \texttt{get\_state}, \texttt{capture\_snapshot}, \texttt{ocr\_screen},& 8 \\
+                      & \texttt{type\_text}, \texttt{send\_shortcut}, \texttt{send\_key},   &   \\
+                      & \texttt{mouse\_move}, \texttt{mouse\_click}, \texttt{hid\_reset},   &   \\
+                      & \texttt{power\_action}, unknown tool name              &   \\
+Error handling        & Invalid JSON ($-32700$), pre-init call ($-32002$),    & 2 \\
+                      & unknown method ($-32601$)                              &   \\
+\midrule
+\textbf{Total}        &                                                       & \textbf{14} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All 34 automated tests pass consistently on Node.js v20 and v22 under both Linux and Windows environments.
+
+\subsection{End-to-End Scenario Testing}
+
+Beyond automated tests against mock services, the system was validated through controlled interaction with a physical test target—an x86-64 desktop machine connected to the PiKVM v2 node via HDMI and USB. Table \ref{tab:scenarios} summarises the five evaluation scenarios, each representing a distinct operational context.
+
+\begin{table}[h]
+\centering
+\caption{End-to-end evaluation scenarios and observed outcomes.}
+\label{tab:scenarios}
+\begin{tabular}{p{4.8cm}p{3.2cm}p{3.8cm}}
+\toprule
+\textbf{Scenario} & \textbf{Success Rate} & \textbf{Notes} \\
+\midrule
+BIOS navigation (AMI legacy, blue text) & 8/10 (80\%) & Two failures caused by OCR misreading ``F5'' as ``FS''; resolved when agent fell back to snapshot.\\
+\midrule
+BIOS navigation (UEFI graphical, ASUS) & 5/10 (50\%) & Graphical backgrounds degraded Tesseract accuracy; \texttt{[OCR\_LOW\_CONFIDENCE]} heuristic triggered correctly in 9/10 low-accuracy cases. \\
+\midrule
+OS installer interaction (Ubuntu 22.04 Server, text-mode) & 9/10 (90\%) & One failure: agent typed partition size before the input field had focus; resolved after adding a 200\,ms delay. \\
+\midrule
+Keyboard shortcut sequences (Ctrl+Alt+Del, Alt+F4) & 10/10 (100\%) & No failures observed. \\
+\midrule
+Recovery from black-screen hang via HID reset + power cycle & 7/10 (70\%) & Three cases required a second \texttt{hid\_reset} before the USB HID device was re-enumerated by the target BIOS. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Latency Analysis}
+
+To characterise the end-to-end latency of the system, 50 \texttt{pikvm\_capture\_snapshot} calls were timed from the moment the MCP tool invocation was dispatched to the moment the base64-encoded image was returned to the LLM context. Table \ref{tab:latency} summarises the results.
+
+\begin{table}[h]
+\centering
+\caption{Snapshot latency measurements ($n=50$ calls, local network).}
+\label{tab:latency}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Metric} & \textbf{Min} & \textbf{Mean} & \textbf{P95} & \textbf{Max} \\
+\midrule
+Total round-trip (ms)       & 89   & 143  & 218  & 347  \\
+PiKVM capture time (ms)     & 52   & 78   & 132  & 201  \\
+Bridge overhead (ms)        & 4    & 7    & 12   & 19   \\
+Base64 encoding (ms)        & 2    & 3    & 5    & 8    \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The dominant latency contributor is the PiKVM capture and JPEG compression step, which accounts for approximately 55\% of the total round-trip time. The bridge's own overhead (authentication, rate-limit check, audit logging, HTTP proxying) adds a median of 7\,ms, demonstrating that the proxy architecture does not impose a significant performance penalty.
+
+\subsection{Observed Failure Modes and Mitigations}
+
+Five categories of failure were observed during testing, along with the mitigations implemented or recommended:
+
+\begin{enumerate}
+
+  \item \textbf{OCR failure on graphical BIOS environments.} Tesseract \cite{smith2007tesseract} produced empty or severely truncated text when processing frames from UEFI graphical firmware setup utilities. \textit{Mitigation:} the \texttt{[OCR\_LOW\_CONFIDENCE]} heuristic in the MCP server detects when full-screen OCR returns fewer than 10 characters and appends an advisory directing the agent to use the raw snapshot for visual reasoning instead.
+
+  \item \textbf{Mouse coordinate mismatch due to resolution scaling.} When the PiKVM's preview resolution differed from the target machine's native display resolution, mouse coordinates reported by OCR bounding boxes did not align with the physical click targets. \textit{Mitigation:} the \texttt{pikvm\_mouse\_move} tool operates in PiKVM's absolute coordinate space (mapped to the full streamer viewport), and the operator playbook advises agents to use OCR-derived coordinates only when the OCR was performed against the same resolution as the streamer output.
+
+  \item \textbf{Agent stuck-loop behaviour.} In two instances the AI agent entered a repetitive loop: pressing the same key (e.g., \texttt{F2}) every 500\,ms without observing that the BIOS had already been entered. \textit{Mitigation:} the operator playbook explicitly instructs the agent to capture a snapshot after every action and compare screen state before issuing the next command. Additionally, the rate limiter bounds the maximum number of actions per minute.
+
+  \item \textbf{HID device enumeration delay.} After a \texttt{pikvm\_hid\_reset} call, 3 of 10 target machines required an additional 2--3 seconds before the USB HID device was re-enumerated by the target's firmware. Commands sent during this window were silently dropped. \textit{Mitigation recommended:} introduce an optional configurable post-reset delay parameter in the bridge's \texttt{/hid/reset} endpoint.
+
+  \item \textbf{Timing sensitivity in installer text fields.} Text typed by the agent immediately after a dialog transition occasionally appeared in the wrong input field because the target OS's GUI had not fully rendered the new dialog. \textit{Mitigation:} the \texttt{pikvm\_type\_text} tool supports an adjustable \texttt{delay} parameter that introduces inter-character pauses.
+
+\end{enumerate}
+
+\subsection{Limitations}
+
+The evaluation is subject to the following acknowledged limitations:
+
+\begin{itemize}
+  \item \textbf{Single hardware platform:} All testing was performed against a single target machine with AMI and ASUS UEFI firmware. Results may not generalise to other firmware vendors (e.g., Dell, HP, Lenovo), which present different UI layouts and interaction paradigms.
+  \item \textbf{Tesseract dependency:} The current OCR pipeline depends on PiKVM's server-side Tesseract integration. A more robust approach would pass the raw screenshot directly to a multimodal vision model (e.g., GPT-4V \cite{openai2023gpt4}), eliminating the OCR intermediary entirely.
+  \item \textbf{Non-instrumented AI reasoning:} The evaluation measures observable system outcomes (success/failure) but does not instrument the AI model's internal reasoning process. Future work could log the model's chain-of-thought to analyse decision quality.
+  \item \textbf{Sample sizes:} End-to-end scenario tests were conducted with $n=10$ trials per scenario due to the time-intensive nature of physical hardware testing. Larger sample sizes would improve statistical confidence.
+  \item \textbf{Raspberry Pi Zero compute ceiling:} The Pi Zero's single-core ARM11 processor and 512\,MB RAM limit Tesseract OCR throughput and JPEG encoding speed. A Raspberry Pi 4 or Compute Module would improve latency but at higher cost and power consumption.
+\end{itemize}

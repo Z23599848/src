@@ -1,0 +1,30 @@
+# ── .dockerignore ─────────────────────────────────────────────────────────────
+# Applied when building either module's Docker image.
+# Keeps images lean and prevents secrets from leaking into layers.
+
+# Version control
+.git
+.gitignore
+
+# Secrets — never bake .env files into an image
+.env
+.env.*
+!.env.example
+
+# Dev / test artefacts
+node_modules
+test/
+*.test.mjs
+
+# Academic documentation (not needed at runtime)
+docs/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# Build outputs
+dist/
+build/

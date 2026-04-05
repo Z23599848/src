@@ -1,0 +1,69 @@
+\section{Development Methodology}
+
+\subsection{Development Philosophy}
+
+The Semantic Remote Control framework was developed using an iterative, constraint-driven prototyping approach. Rather than producing a comprehensive specification before implementation, the development progressed through three successive phases: hardware integration and verification, bridge API design, and MCP tool surface definition. Each phase was validated against concrete operational criteria before the next phase commenced. This approach was selected because the problem domain—real-time hardware interaction mediated by a probabilistic AI decision-maker—contains significant uncertainty that cannot be fully resolved through upfront design alone. Emergent behaviour at the AI-hardware interface (e.g., OCR degradation on specific BIOS themes, agent hesitation before destructive power actions) could only be identified through live system operation.
+
+The development was further constrained by a requirement for zero external runtime dependencies in both software components. This decision was motivated by deployment simplicity: operators deploying SRC in air-gapped or restricted environments may have limited or no access to package registries. Every function required by the system—JSON logging, rate limiting, request authentication, base-32 decoding for TOTP—was therefore implemented using only Node.js built-in modules.
+
+\subsection{Technology Selection Rationale}
+
+\subsubsection{Hardware Platform: PiKVM v2}
+
+The primary hardware-level decision was the selection of PiKVM v2 as the KVM-over-IP substrate. The alternatives considered were TinyPilot \textit{(Voyage)}, JetKVM, and a raw IPMI/iDRAC interface on server-class hardware.
+
+PiKVM v2 was selected for the following reasons:
+\begin{itemize}
+  \item \textbf{Open REST API:} PiKVM exposes a documented HTTP REST API (\texttt{/api/}) and WebSocket interface. Competing products such as TinyPilot expose a browser-only control interface with no programmatically accessible API, making agent integration require brittle browser automation.
+  \item \textbf{Integrated OCR support:} The PiKVM streamer API supports server-side Tesseract OCR \cite{smith2007tesseract} via a query parameter, returning recognised text with bounding coordinates. This eliminates the need for a separate image-processing pipeline in the agent bridge.
+  \item \textbf{USB HID emulation breadth:} PiKVM supports keyboard HID with full keymap selection, mouse with both absolute and relative positioning modes, and ATX power relay control—capabilities required for BIOS navigation and OS installation scenarios.
+  \item \textbf{TOTP authentication:} PiKVM supports Time-based One-Time Password (TOTP) 2FA, which the bridge supports transparently, enabling unattended API access against hardened PiKVM deployments without storing a plaintext password.
+  \item \textbf{Cost-effectiveness:} The self-assembled PiKVM v2 configuration (Raspberry Pi Zero, Waveshare HDMI-to-CSI adapter, UPS HAT) represents a significantly lower capital expenditure than comparable enterprise KVM solutions.
+\end{itemize}
+
+\subsubsection{Runtime Environment: Node.js}
+
+The server-side components were implemented in JavaScript targeting the Node.js runtime (v20+). The primary alternatives considered were Python 3 and Go.
+
+Node.js was selected for the following reasons:
+\begin{itemize}
+  \item \textbf{Event-loop model:} The bridge must handle concurrent long-lived requests (e.g., a slow snapshot fetch overlapping with a type command). Node.js's non-blocking I/O event loop handles this concurrency without the complexity of thread management required by synchronous Python code.
+  \item \textbf{MCP stdio protocol alignment:} The MCP server processes newline-delimited JSON-RPC messages from stdin and writes responses to stdout. Node.js's \texttt{process.stdin}/\texttt{process.stdout} streams with UTF-8 encoding provide a direct, low-overhead interface for this protocol without intermediate libraries.
+  \item \textbf{No GIL constraint:} Python's Global Interpreter Lock (GIL) would limit true parallel I/O in the bridge's request handler. Node.js avoids this by design.
+  \item \textbf{Native HTTP client:} Node.js v18+ includes a built-in \texttt{fetch} API and the \texttt{node:http}/\texttt{node:https} modules that are sufficient for all upstream PiKVM communication without external dependencies.
+  \item \textbf{Native test runner:} Node.js v20 includes \texttt{node:test}, a built-in, TAP-compatible test runner that eliminates the need for external testing frameworks.
+\end{itemize}
+
+\subsubsection{Integration Protocol: Model Context Protocol}
+
+The interface between the AI agent and the SRC hardware tools was implemented using the Model Context Protocol \cite{anthropic2024mcp}. The alternatives considered were a bespoke WebSocket-based protocol, a REST API with OpenAPI schema for agent discovery, and the OpenAI Function Calling schema.
+
+MCP was selected for the following reasons:
+\begin{itemize}
+  \item \textbf{Ecosystem standardisation:} MCP adoption across the AI tooling ecosystem (Claude Desktop, OpenHands, Cursor, and others) means that SRC tools become immediately available to any MCP-compatible client without per-client integration work.
+  \item \textbf{Stdio transport:} The MCP stdio transport requires no open network port on the operator's machine, eliminating a class of network-exposure concerns and avoiding port-conflict issues in complex development environments.
+  \item \textbf{Tool self-description:} Each MCP tool includes a human-readable description and a JSON Schema input specification. These descriptions are injected into the LLM's context automatically, enabling models with no prior knowledge of PiKVM to use the tools correctly without additional prompt engineering.
+  \item \textbf{Structured content responses:} MCP supports structured content types including \texttt{text} and \texttt{image} in the same response, which is exploited by the \texttt{pikvm\_capture\_snapshot} tool to return both a human-readable confirmation string and the raw JPEG data as a base64-encoded image item that multimodal models can inspect directly.
+\end{itemize}
+
+\subsection{Security Design Rationale}
+
+The decision to implement a two-tier architecture—with a bridge layer standing between the AI agent and the raw PiKVM credentials—was motivated by the principle of least privilege \cite{saltzer1975protection}. Providing the AI agent's context with full KVMD credentials would grant it unbounded access to all PiKVM API surfaces, including ones not modelled by the MCP server (such as the WebSocket video stream, mass storage management, and user administration endpoints). The bridge enforces a narrower, explicit API surface, and independently enforces the power-action gate regardless of the agent's instructions.
+
+Bearer token authentication was selected over more complex schemes (OAuth, mTLS) because the bridge is a local-only service bound to \texttt{127.0.0.1} by default. In this threat model, the relevant adversary is not a network attacker (who cannot reach the socket) but an agent operating beyond its sanctioned scope. The token functions as a capability-granting credential within this local trust boundary; the use of \texttt{timingSafeEqual} for comparison prevents timing-based side-channel token enumeration.
+
+Rate limiting was implemented using a sliding-window log algorithm rather than a token-bucket approach because the sliding window provides more accurate burst-prevention behaviour: a token bucket can be exhausted instantly at the start of each window, whilst the sliding window ensures the request rate is smooth over any arbitrary 60-second interval.
+
+\subsection{Development Process}
+
+Development proceeded in four sequential phases:
+
+\begin{enumerate}
+  \item \textbf{Hardware Assembly and Verification (Week 1--2):} Physical assembly of the SRC node—comprising the Raspberry Pi Zero, Waveshare HDMI-to-CSI adapter, Pimoroni Clipper LTE HAT, and UPS HAT—and verification of PiKVM v2 installation, video streaming, and USB HID emulation against a test target machine. This phase established the operational substrate on which all subsequent software development depended.
+
+  \item \textbf{Bridge API Design and Implementation (Week 3--4):} Systematic mapping of the PiKVM REST API to the bridge's simplified endpoint surface. Each bridge route was designed to expose exactly the parameters required for AI-driven operation, stripping extraneous configuration options that would not be meaningfully exercised by an LLM. Security controls (authentication, rate limiting, power gating) were implemented in this phase.
+
+  \item \textbf{MCP Server and Tool Design (Week 5--6):} Definition of the thirteen MCP tool schemas based on direct interaction with the bridge API. Tool descriptions were iteratively refined through live agent sessions to ensure that models correctly inferred tool purpose and argument semantics from the description alone. The \texttt{operator-playbook.md} document was produced as a meta-prompt artefact during this phase.
+
+  \item \textbf{Integration Testing and Safety Validation (Week 7--8):} End-to-end scenario testing including BIOS navigation, OS installer interaction, and agent recovery from stuck states. The test suite was written after live testing revealed edge cases (OCR failure on graphical BIOS, agent mouse coordinate mismatch due to resolution scaling).
+\end{enumerate}

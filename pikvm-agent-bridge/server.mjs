@@ -4,10 +4,14 @@ import https from "node:https";
 import path from "node:path";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { logger } from "./logger.mjs";
+import { createRateLimiter } from "./rate-limiter.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const OPENAPI_PATH = path.join(__dirname, "openapi.json");
+const _pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
+const BRIDGE_VERSION = _pkg.version;
 const TRUE = new Set(["1", "true", "yes", "on"]);
 const FALSE = new Set(["0", "false", "no", "off"]);
 
@@ -141,6 +145,7 @@ function loadConfig(env = process.env) {
     tokenGenerated: !env.BRIDGE_TOKEN?.trim(),
     maxTextChars: intish(env.BRIDGE_MAX_TEXT_CHARS, 500),
     timeoutMs: intish(env.PIKVM_REQUEST_TIMEOUT_MS, 15000),
+    maxRpm: intish(env.BRIDGE_RATE_LIMIT_RPM, 60),
   };
 
   if (!cfg.username) throw new HttpError("PIKVM_USERNAME is required", 500);
@@ -256,6 +261,10 @@ function bridgeAuthOk(req, res, cfg) {
   const a = Buffer.from(token);
   const b = Buffer.from(cfg.token);
   if (!token || a.length !== b.length || !timingSafeEqual(a, b)) {
+    logger.warn(
+      { method: req.method, url: req.url, ip: req.socket?.remoteAddress ?? "unknown" },
+      "auth_failure: missing or invalid bearer token"
+    );
     json(res, 401, { ok: false, error: "Missing or invalid bearer token" });
     return false;
   }
@@ -268,10 +277,54 @@ const keysArg = (value) =>
     : stringy(value, "keys", 256).split(",").map((item) => stringy(item, "keys", 64));
 
 export function createServer(cfg = loadConfig()) {
+  // One rate-limiter instance per server — shared across all requests.
+  // Keyed by HMAC of the bearer token so raw credentials are never stored in memory.
+  const limiter = createRateLimiter({
+    maxRequests: cfg.maxRpm,
+    windowMs: 60_000,
+    secret: cfg.token, // use the bridge token as the HMAC key for the rate-limit store
+  });
+
   return http.createServer(async (req, res) => {
+    const startMs = Date.now();
+    // Per-request child logger — every log line from this request carries method + url.
+    const reqLog = logger.child({
+      method: req.method,
+      url: req.url,
+      ip: req.socket?.remoteAddress ?? "unknown",
+    });
+
+    // Patch res.writeHead so we can capture the final status code for the audit line.
+    let statusCode = 200;
+    const _origWriteHead = res.writeHead.bind(res);
+    res.writeHead = (code, ...rest) => { statusCode = code; return _origWriteHead(code, ...rest); };
+
+    res.on("finish", () => {
+      const durationMs = Date.now() - startMs;
+      const level = statusCode >= 500 ? "error" : statusCode >= 400 ? "warn" : "info";
+      reqLog[level]({ status: statusCode, durationMs }, "request");
+    });
+
     try {
       if (!req.url) throw new HttpError("Missing request URL");
       if (!bridgeAuthOk(req, res, cfg)) return;
+
+      // Rate-limit check (skip for unauthenticated endpoints — health/openapi bypass auth entirely).
+      // Extract the token the same way bridgeAuthOk does so we can key the limiter.
+      const _auth = String(req.headers.authorization || "");
+      const _token = _auth.startsWith("Bearer ") ? _auth.slice(7).trim() : String(req.headers["x-bridge-token"] || "").trim();
+      if (_token) {
+        const rl = limiter.check(_token);
+        res.setHeader("X-RateLimit-Limit", cfg.maxRpm);
+        res.setHeader("X-RateLimit-Remaining", rl.remaining);
+        if (!rl.allowed) {
+          res.setHeader("Retry-After", rl.retryAfterSeconds);
+          reqLog.warn({ retryAfterSeconds: rl.retryAfterSeconds }, "rate_limit_exceeded");
+          json(res, 429, { ok: false, error: `Rate limit exceeded. Retry after ${rl.retryAfterSeconds}s.` });
+          return;
+        }
+      }
+
       const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
 
       if (url.pathname === "/") {
@@ -464,13 +517,28 @@ function start() {
   const cfg = loadConfig();
   const server = createServer(cfg);
   server.listen(cfg.port, cfg.host, () => {
-    console.log(`pikvm-agent-bridge listening on http://${cfg.host}:${cfg.port}`);
-    console.log(`PiKVM upstream: ${cfg.baseUrl.toString()}`);
-    console.log(`Bearer token: ${cfg.token}`);
-    if (cfg.tokenGenerated) console.log("BRIDGE_TOKEN was not set, so this process generated a temporary one.");
-    if (cfg.insecureTls) console.log("Warning: PIKVM_INSECURE_TLS=true disables upstream TLS verification.");
-    if (cfg.allowPublicHost) console.log("Warning: PIKVM_ALLOW_PUBLIC_HOST=true allows a public PiKVM host.");
-    if (!cfg.allowPower) console.log("Power control is disabled by default.");
+    const tokenPreview = cfg.token.slice(0, 8) + "...";
+    logger.info(
+      {
+        version: BRIDGE_VERSION,
+        host: cfg.host,
+        port: cfg.port,
+        upstream: cfg.baseUrl.toString(),
+        allowPower: cfg.allowPower,
+        tokenGenerated: cfg.tokenGenerated,
+        tokenPreview,
+      },
+      `pikvm-agent-bridge v${BRIDGE_VERSION} listening on http://${cfg.host}:${cfg.port}`
+    );
+    if (cfg.tokenGenerated) {
+      logger.warn(
+        { tokenPreview },
+        "BRIDGE_TOKEN was not set — ephemeral token generated. Set BRIDGE_TOKEN in .env for a persistent token."
+      );
+    }
+    if (cfg.insecureTls) logger.warn({}, "PIKVM_INSECURE_TLS=true — upstream TLS certificate verification is DISABLED.");
+    if (cfg.allowPublicHost) logger.warn({}, "PIKVM_ALLOW_PUBLIC_HOST=true — PiKVM is reachable via a public IP address.");
+    if (!cfg.allowPower) logger.info({}, "Power control is disabled. Set PIKVM_ALLOW_POWER=true to enable ATX actions.");
   });
 }
 

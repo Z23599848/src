@@ -22,6 +22,11 @@
 \usepackage{parskip}
 \usepackage{xcolor}
 \usepackage{hyperref}
+\usepackage[numbers,sort&compress]{natbib}   % citation support
+\usepackage{listings}                         % code listings
+\usepackage{booktabs}                         % professional tables
+\usepackage{tikz}                             % architecture diagrams
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds}
 
 \hypersetup{
   pdftitle={Semantic Remote Control: Hardware-Level AI Orchestration},
@@ -120,6 +125,12 @@ This report outlines the development and architectural framework of a novel syst
 \input{sections/02_hardware_interface.tex}
 \input{sections/03_ai_decision_layer.tex}
 \input{sections/04_mcp_integration.tex}
+\input{sections/06_methodology.tex}
+\input{sections/07_system_design.tex}
+\input{sections/08_evaluation.tex}
 \input{sections/05_conclusion.tex}
+
+\bibliographystyle{ieeetr}
+\bibliography{references}
 
 \end{document}

@@ -1,0 +1,63 @@
+# ── Semantic Remote Control — docker-compose.yml ────────────────────────────
+#
+# Starts the pikvm-agent-bridge as a persistent local service.
+# The MCP server runs in stdio mode and is invoked per-session by your
+# MCP client (Claude Desktop, OpenHands, etc.) — it is not a compose service.
+#
+# Quick start:
+#   1. cp pikvm-agent-bridge/.env.example pikvm-agent-bridge/.env
+#   2. Edit pikvm-agent-bridge/.env with your PiKVM credentials
+#   3. docker compose up -d
+#   4. Verify: curl http://localhost:8787/health
+#
+# To rebuild after code changes:
+#   docker compose up -d --build
+
+version: "3.9"
+
+services:
+
+  # ── pikvm-agent-bridge ─────────────────────────────────────────────────────
+  # A secure local HTTP proxy between your AI agent and the raw PiKVM API.
+  # Bind-mounts nothing — all config comes from the .env file below.
+  bridge:
+    build:
+      context: ./pikvm-agent-bridge
+      dockerfile: Dockerfile
+      target: production
+    image: pikvm-agent-bridge:latest
+    container_name: src-bridge
+    restart: unless-stopped
+
+    # Load all runtime secrets from the .env file.
+    # Copy pikvm-agent-bridge/.env.example → pikvm-agent-bridge/.env and fill it in.
+    env_file:
+      - ./pikvm-agent-bridge/.env
+
+    ports:
+      # Maps host:container. Change the left side if 8787 is already in use.
+      # Keep container port aligned with BRIDGE_PORT in .env (default 8787).
+      - "${BRIDGE_HOST_PORT:-8787}:${BRIDGE_PORT:-8787}"
+
+    # Restrict network access: bridge only needs to reach the PiKVM host.
+    # Loopback connections from the MCP server (127.0.0.1) still work because
+    # the MCP server and bridge are on the same host, not inside compose network.
+    networks:
+      - src-net
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:${BRIDGE_PORT:-8787}/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  src-net:
+    driver: bridge

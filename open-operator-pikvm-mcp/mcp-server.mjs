@@ -1,8 +1,17 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { bridge, BridgeError } from "./bridge-client.mjs";
 
-const SERVER_NAME = "open-operator-pikvm-mcp";
-const SERVER_VERSION = "1.0.0";
-const PROTOCOL_VERSION = "2025-06-18";
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const _pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
+
+const SERVER_NAME = _pkg.name;          // "open-operator-pikvm-mcp"
+const SERVER_VERSION = _pkg.version;    // read from package.json — bump there to update everywhere
+// MCP specification version: https://spec.modelcontextprotocol.io/specification/
+// This must match the version string defined by the MCP spec release being targeted.
+const PROTOCOL_VERSION = "2024-11-05";
 
 let initialized = false;
 let inputBuffer = "";
@@ -242,7 +251,23 @@ async function callTool(name, args = {}) {
     }
     case "pikvm_ocr_screen": {
       const result = await bridge.getOcr(args);
-      return asTextResult(result.text || "", result);
+      const rawText = result.text || "";
+
+      // Low-confidence heuristic: if the OCR result is very short (< 10 chars)
+      // for what was likely a full-screen capture, Tesseract may be struggling
+      // with the BIOS font or contrast. Append a standard advisory so the LLM
+      // knows to fall back to snapshot-based visual reasoning.
+      const isRegionQuery = args.left != null || args.top != null || args.right != null || args.bottom != null;
+      const LOW_CONF_THRESHOLD = 10;
+      const isLowConfidence = !isRegionQuery && rawText.trim().length < LOW_CONF_THRESHOLD;
+
+      const text = isLowConfidence
+        ? `${rawText}\n\n[OCR_LOW_CONFIDENCE: The OCR result is unusually short for a full-screen capture. ` +
+          `The screen may use a graphical BIOS theme, an unsupported font, or low contrast. ` +
+          `Use pikvm_capture_snapshot to obtain the raw image and describe what you see visually.]`
+        : rawText;
+
+      return asTextResult(text, result);
     }
     case "pikvm_type_text": {
       const result = await bridge.typeText(args);

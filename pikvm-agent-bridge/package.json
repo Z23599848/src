@@ -1,0 +1,30 @@
+{
+  "name": "pikvm-agent-bridge",
+  "version": "1.0.0",
+  "description": "A secure local HTTP bridge that exposes a guarded PiKVM control surface to authorized AI agents.",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/server.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {},
+  "keywords": [
+    "pikvm",
+    "kvm",
+    "mcp",
+    "ai",
+    "bridge",
+    "hardware-automation",
+    "hid"
+  ],
+  "author": "Ali Ganji <z23599848@roehampton.ac.uk>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xIII-lab/semantic-remote-control"
+  }
+}

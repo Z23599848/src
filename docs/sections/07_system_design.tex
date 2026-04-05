@@ -1,0 +1,155 @@
+\section{System Architecture and Design}
+
+\subsection{Architectural Overview}
+
+The Semantic Remote Control system is structured as a five-layer vertical stack, where each layer presents an abstraction that shields higher layers from the complexity and risk of the layer below (Figure \ref{fig:component}). This design satisfies the requirements of modularity (each layer can be upgraded or replaced independently), security (credential exposure is bounded by layer), and composability (the MCP layer is client-agnostic, supporting any standards-compliant AI agent).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  box/.style    = {rectangle, draw=black!70, rounded corners=4pt,
+                   minimum width=10cm, minimum height=1cm,
+                   text centered, font=\small\ttfamily},
+  label/.style  = {font=\footnotesize\itshape, text=gray},
+  arrow/.style  = {-Stealth, thick, draw=black!60},
+  boundary/.style = {rectangle, draw=gray!50, dashed, rounded corners=6pt,
+                     inner sep=6pt}
+]
+
+\node[box, fill=blue!12]    (llm)    at (0,0)    {LLM Client (Claude Desktop / OpenHands)};
+\node[label, right=0.3cm of llm]    {Layer 5: Operator Interface};
+
+\node[box, fill=green!12]   (mcp)    at (0,-1.8) {MCP Server \texttt{(mcp-server.mjs)} — 13 tools};
+\node[label, right=0.3cm of mcp]    {Layer 4: Semantic Tool Interface};
+
+\node[box, fill=orange!12]  (bridge) at (0,-3.6) {PiKVM Agent Bridge \texttt{(server.mjs)}};
+\node[label, right=0.3cm of bridge] {Layer 3: Hardened Proxy};
+
+\node[box, fill=red!10]     (pikvm)  at (0,-5.4) {PiKVM v2 on Raspberry Pi Zero};
+\node[label, right=0.3cm of pikvm]  {Layer 2: KVM Hardware Controller};
+
+\node[box, fill=gray!12]    (target) at (0,-7.2) {Target Machine (any state, any OS)};
+\node[label, right=0.3cm of target] {Layer 1: Physical Hardware};
+
+\draw[arrow] (llm)    -- node[left, font=\scriptsize] {JSON-RPC 2.0 (stdio)}      (mcp);
+\draw[arrow] (mcp)    -- node[left, font=\scriptsize] {HTTP + Bearer Token}        (bridge);
+\draw[arrow] (bridge) -- node[left, font=\scriptsize] {HTTPS + X-KVMD credentials}(pikvm);
+\draw[arrow] (pikvm)  -- node[left, font=\scriptsize] {USB HID + CSI video}        (target);
+
+\begin{scope}[on background layer]
+  \node[boundary, fit=(llm)(mcp),
+        label={[font=\scriptsize\itshape, text=blue!60]above:Trusted Agent Context}] {};
+  \node[boundary, fit=(bridge),
+        label={[font=\scriptsize\itshape, text=orange!80!black]right:\ localhost only}] {};
+\end{scope}
+
+\end{tikzpicture}
+\caption{SRC five-layer component architecture with credential scope boundaries.}
+\label{fig:component}
+\end{figure}
+
+\subsection{Credential Boundary Model}
+
+A critical design property of the system is that credentials are scoped to the smallest layer that requires them (Figure \ref{fig:credentials}). The AI agent's context contains only the bridge's bearer token, which grants access to the bridge's explicit API surface and nothing else. The PiKVM's root credentials (\texttt{PIKVM\_USERNAME}/\texttt{PIKVM\_PASSWORD}) exist only within the bridge process's environment and are never transmitted to or stored by any other layer. This means that a compromised or misbehaving AI agent can at most exhaust its rate limit or issue commands to the bridge—it cannot modify PiKVM system configuration, access the WebSocket video stream directly, or escalate to OS-level access on the PiKVM device itself.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  row/.style  = {rectangle, draw=black!50, minimum width=9cm,
+                 minimum height=0.9cm, text centered, font=\small},
+  key/.style  = {rectangle, draw=black!30, fill=yellow!20,
+                 rounded corners=3pt, minimum height=0.7cm,
+                 font=\scriptsize\ttfamily, inner sep=4pt},
+  arr/.style  = {-Stealth, draw=gray!60}
+]
+
+\node[row, fill=blue!10]   (a) at (0,0)    {LLM Agent Context};
+\node[row, fill=green!10]  (b) at (0,-1.4) {MCP Server Process};
+\node[row, fill=orange!10] (c) at (0,-2.8) {Bridge Process (localhost)};
+\node[row, fill=red!8]     (d) at (0,-4.2) {PiKVM Device};
+
+\node[key] (k1) at (5.5,  0)   {PIKVM\_BRIDGE\_TOKEN};
+\node[key] (k2) at (5.5, -1.4) {PIKVM\_BRIDGE\_TOKEN};
+\node[key] (k3) at (5.5, -2.8) {PIKVM\_USERNAME · PIKVM\_PASSWORD · BRIDGE\_TOKEN};
+\node[key] (k4) at (5.5, -4.2) {root session (internal)};
+
+\draw[arr] (k1) -- (a);
+\draw[arr] (k2) -- (b);
+\draw[arr] (k3) -- (c);
+\draw[arr] (k4) -- (d);
+
+\end{tikzpicture}
+\caption{Credential scope per layer. The AI agent context is never issued PiKVM root credentials.}
+\label{fig:credentials}
+\end{figure}
+
+\subsection{Inter-Component Communication}
+
+All inter-component communication uses text-based, inspectable protocols to facilitate debugging and auditing.
+
+\textbf{Layer 5 $\rightarrow$ 4 (LLM to MCP Server):} JSON-RPC 2.0 messages transmitted over the process's standard I/O streams. The format follows the MCP specification \cite{anthropic2024mcp}: each message is a newline-terminated JSON object with fields \texttt{jsonrpc}, \texttt{id}, \texttt{method}, and \texttt{params}. The MCP server maintains an internal serialisation queue to ensure that concurrent tool invocations from the LLM do not produce interleaved stdout writes.
+
+\textbf{Layer 4 $\rightarrow$ 3 (MCP Server to Bridge):} Standard HTTP/1.1 over loopback (\texttt{127.0.0.1:8787}). The bridge client (\texttt{bridge-client.mjs}) constructs requests using the built-in \texttt{fetch} API, attaching the bearer token as an \texttt{Authorization: Bearer} header. Responses are JSON-encoded for all control operations and binary (JPEG) for snapshot requests.
+
+\textbf{Layer 3 $\rightarrow$ 2 (Bridge to PiKVM):} HTTPS over the local network (or Tailscale tunnel), using PiKVM-proprietary headers \texttt{X-KVMD-User} and \texttt{X-KVMD-Passwd}. The bridge computes the TOTP code dynamically if \texttt{PIKVM\_TOTP\_SECRET} is configured, concatenating it to the password before each request, ensuring unattended operation against 2FA-protected PiKVM instances.
+
+\textbf{Layer 2 $\rightarrow$ 1 (PiKVM to Target):} USB 2.0 HID (Human Interface Device) protocol via the Raspberry Pi Zero's OTG (On-The-Go) USB port, configured as a composite device presenting a keyboard and mouse to the target machine. Video capture uses the Waveshare HDMI-to-CSI adapter, which presents the target machine's display output to the Pi Zero's camera interface (CSI-2) where the PiKVM streamer process captures and encodes it.
+
+\subsection{Request Lifecycle}
+
+Figure \ref{fig:sequence} shows the end-to-end lifecycle of a \texttt{pikvm\_capture\_snapshot} tool call, illustrating the processing that occurs at each layer boundary.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  actor/.style  = {rectangle, draw=black!70, fill=white,
+                   minimum width=2.6cm, minimum height=0.7cm,
+                   text centered, font=\scriptsize},
+  msg/.style    = {-Stealth, draw=black!60, font=\scriptsize},
+  retmsg/.style = {-Stealth, draw=blue!50, dashed, font=\scriptsize},
+  timeline/.style = {draw=gray!30, dashed}
+]
+
+% Actors
+\node[actor] (llm)    at (0,0)    {LLM Client};
+\node[actor] (mcp)    at (3.5,0)  {MCP Server};
+\node[actor] (bridge) at (7,0)    {Bridge};
+\node[actor] (pikvm)  at (10.5,0) {PiKVM};
+
+% Timelines
+\draw[timeline] (0,-0.35) -- (0,-8);
+\draw[timeline] (3.5,-0.35) -- (3.5,-8);
+\draw[timeline] (7,-0.35) -- (7,-8);
+\draw[timeline] (10.5,-0.35) -- (10.5,-8);
+
+% Messages (downward = request, upward = response)
+\draw[msg] (0,-1)   -- node[above,font=\scriptsize] {\texttt{tools/call snapshot}} (3.5,-1);
+\draw[msg] (3.5,-2) -- node[above,font=\scriptsize] {\texttt{GET /snapshot}} (7,-2);
+\draw[msg] (7,-3)   -- node[above,font=\scriptsize] {\texttt{GET /api/streamer/snapshot}} (10.5,-3);
+
+\draw[retmsg] (10.5,-4.5) -- node[above,font=\scriptsize] {image/jpeg (binary)} (7,-4.5);
+\draw[retmsg] (7,-5.5)    -- node[above,font=\scriptsize] {image/jpeg (binary)} (3.5,-5.5);
+\draw[retmsg] (3.5,-6.5)  -- node[above,font=\scriptsize] {content: [{text}, {image}]} (0,-6.5);
+
+% Annotations
+\node[font=\scriptsize\itshape, text=orange!70!black] at (7,-2.5) {Auth check};
+\node[font=\scriptsize\itshape, text=orange!70!black] at (7,-2.8) {Rate limit};
+\node[font=\scriptsize\itshape, text=orange!70!black] at (7,-3.1) {Audit log};
+\node[font=\scriptsize\itshape, text=green!50!black]  at (3.5,-6) {Base64 encode};
+
+\end{tikzpicture}
+\caption{Sequence diagram for \texttt{pikvm\_capture\_snapshot}: request propagation and security enforcement points.}
+\label{fig:sequence}
+\end{figure}
+
+\subsection{Bridge Security Enforcement Points}
+
+The bridge enforces three independent security controls on every authenticated request, in the following order:
+
+\begin{enumerate}
+  \item \textbf{Bearer token authentication} using constant-time comparison (\texttt{timingSafeEqual}) to prevent timing-oracle attacks.
+  \item \textbf{Sliding-window rate limiting} keyed by an HMAC-SHA256 digest of the bearer token, capped at a configurable number of requests per 60-second window (default: 60 RPM). Excess requests are rejected with HTTP 429 and a \texttt{Retry-After} header.
+  \item \textbf{Power-action gating:} requests to \texttt{POST /power} are rejected with HTTP 403 unless \texttt{PIKVM\_ALLOW\_POWER=true} is explicitly set in the bridge's environment. This ensures that a misconfigured or misbehaving AI agent cannot trigger a hard power cycle by default.
+\end{enumerate}
+
+Every HTTP response from the bridge includes \texttt{X-RateLimit-Limit} and \texttt{X-RateLimit-Remaining} headers informing the caller of its current consumption. A structured audit log line—including timestamp, HTTP method, route, source IP, response status, and duration in milliseconds—is written to stdout as NDJSON after every request completes.

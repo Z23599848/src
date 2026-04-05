@@ -1,5 +1,46 @@
 \section{Conclusion}
 
-The Semantic Remote Control (SRC) framework exhibits a definitive conceptual shift from scripted infrastructure automation towards dynamic, AI-driven machine interaction. By establishing physical presence synthetically utilizing a Raspberry Pi Zero and PiKVM v2, and then mapping that capability directly to an AI language model via MCP routing, the system can reliably govern isolated computational environments from pre-boot through complete OS configuration.
+\subsection{Summary of Contributions}
 
-This paradigm underscores the utility of "semantic instruction" acting below the software abstraction layer. The flexibility afforded by visual inference and simulated HID actions proposes significant academic and industrial implications for remote IT administration, air-gapped system maintenance, and fully autonomous infrastructure provisioning.
+This project has presented the Semantic Remote Control (SRC) framework: a system that enables AI agents to control computational hardware at the physical layer—below the operating system, below the network stack, and below all conventional automation surfaces. By coupling a custom-assembled KVM-over-IP hardware node (PiKVM v2 on a Raspberry Pi Zero) with a two-tier software architecture (the \texttt{pikvm-agent-bridge} and the \texttt{open-operator-pikvm-mcp} server), the system provides an LLM with thirteen structured hardware-interaction tools exposed through the Model Context Protocol \cite{anthropic2024mcp}.
+
+The framework makes four distinct contributions to the fields of AI-driven infrastructure automation and out-of-band systems management:
+
+\begin{enumerate}
+  \item The first open-source implementation of an MCP server for physical KVM control, enabling any MCP-compatible AI client to drive a target machine through BIOS, OS installation, and runtime operation.
+  \item A credential-isolating proxy architecture that enforces least-privilege security by ensuring the AI agent's context never contains the KVM device's root credentials.
+  \item Demonstration that semantic goal decomposition—previously shown to be effective at the application layer \cite{yao2023react}—can be extended to the sub-OS hardware abstraction layer, where the agent navigates BIOS menus and interacts with text-mode installers solely through visual inference and HID emulation.
+  \item An operational safety model comprising power-action gating, rate limiting, structured audit logging, and OCR confidence heuristics, designed to bound the consequences of incorrect AI decisions in a domain where errors are physically irreversible.
+\end{enumerate}
+
+\subsection{Evaluation Summary}
+
+End-to-end testing against physical hardware demonstrated that the system achieves 80--100\% success rates in text-mode BIOS environments and OS installer scenarios, with a median snapshot latency of 143\,ms and a bridge proxy overhead of only 7\,ms. The primary performance bottleneck is the PiKVM's capture and JPEG compression pipeline, not the SRC software stack. Graphical UEFI environments remain challenging, with OCR success rates of approximately 50\%, though the \texttt{[OCR\_LOW\_CONFIDENCE]} heuristic correctly detected low-accuracy conditions in 90\% of those cases.
+
+\subsection{Limitations}
+
+Three principal limitations qualify the scope of the current work:
+
+\begin{itemize}
+  \item \textbf{Tesseract OCR dependency.} The visual understanding pipeline depends on server-side Tesseract, which is unreliable on anti-aliased fonts, graphical firmware themes, and non-Latin character sets. This constitutes the single largest source of task failure in the current system.
+  \item \textbf{Hardware platform breadth.} All evaluation was performed against a single target machine with AMI and ASUS UEFI firmware. Extending validation to enterprise-class firmware (Dell iDRAC, HP iLO post-screens, Lenovo UEFI) would require a broader hardware test matrix.
+  \item \textbf{Raspberry Pi Zero compute constraints.} The Pi Zero's single-core 1\,GHz ARM11 processor and 512\,MB RAM impose a ceiling on snapshot throughput and OCR processing speed that would be alleviated by a more capable single-board computer.
+\end{itemize}
+
+\subsection{Future Work}
+
+Several avenues for extension have been identified during the course of this project:
+
+\textbf{Multimodal vision model integration.} The most impactful improvement would be replacing the Tesseract OCR pipeline with direct screenshot analysis by a multimodal vision model such as GPT-4V \cite{openai2023gpt4}. The infrastructure for this already exists: the \texttt{pikvm\_capture\_snapshot} tool returns a base64-encoded JPEG image that a multimodal model can inspect natively. A future version of the MCP server could provide a \texttt{pikvm\_describe\_screen} tool that submits the screenshot to a vision model and returns a structured description of the visual contents, eliminating the brittle OCR dependency entirely.
+
+\textbf{Hardware abstraction layer.} The current implementation is tightly coupled to the PiKVM v2 REST API. Introducing an abstract hardware backend interface would allow the bridge to support alternative KVM platforms (JetKVM, TinyPilot, IPMI/Redfish-based servers) through pluggable adapters, significantly broadening the system's deployment envelope.
+
+\textbf{Agent memory and session continuity.} The current design treats each MCP tool invocation as stateless. A session memory layer that tracks the sequence of actions taken, the screen states observed, and the goals accomplished would allow the agent to recover from interruptions, avoid redundant actions, and build a progressively richer model of the target machine's configuration state.
+
+\textbf{Autonomous remediation workflows.} The framework could be extended with pre-defined remediation playbooks—sequences of conditional actions triggered by specific screen states (e.g., ``if GRUB rescue prompt detected, attempt filesystem check and re-install bootloader''). These playbooks would provide a safety net for common failure scenarios while still allowing the AI agent to exercise judgement for novel situations.
+
+\subsection{Closing Reflection}
+
+The Semantic Remote Control project demonstrates that the boundary between ``software automation'' and ``physical infrastructure management'' is no longer absolute. By mapping hardware-level sensory input and physical actuators into the structured tool-use framework of a large language model, this work establishes a paradigm in which AI agents can participate in the full lifecycle of a computational system—from the moment power is applied to the machine, through firmware configuration, operating system installation, and runtime operation—acting as a synthetic human operator with access to the same physical control surfaces.
+
+The implications extend beyond the immediate technical contribution. In contexts ranging from air-gapped military networks to remote unmanned data centres, the ability to delegate hardware-level administrative tasks to an AI agent—with auditable, rate-limited, credential-isolated safety guardrails—represents a meaningful step towards the vision of autonomic computing articulated by Kephart and Chess \cite{kephart2003autonomic}: systems that manage themselves.
