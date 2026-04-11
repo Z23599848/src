@@ -475,12 +475,12 @@ Only output ONE tool call at a time to force sequential reasoning. When the task
             } else {
               toolResult = "Unknown tool.";
             }
-            sendEvent('status', `Result: ${toolResult.substring(0, 50)}...`);
+            const statusText = typeof toolResult === 'string' 
+              ? toolResult 
+              : (toolResult?.type === 'image' ? 'Snapshot captured' : JSON.stringify(toolResult));
+            sendEvent('status', `Result: ${statusText.substring(0, 50)}${statusText.length > 50 ? '...' : ''}`);
             
-            // Push snapshot into timeline if applicable
-            if (name === "get_screen_snapshot" && toolResult.startsWith('data:image')) {
-                sendEvent('snapshot', toolResult);
-            }
+
           } catch (e) {
             toolResult = `Error executing tool: ${e.message}`;
             sendEvent('error', e.message);

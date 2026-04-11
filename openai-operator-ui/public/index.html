@@ -9,6 +9,29 @@
 </head>
 <body>
     <div class="app-container">
+        <main class="display-container glass-panel">
+            <header class="display-header">
+                <h2>Live Hardware Output</h2>
+                <div class="header-controls">
+                    <button id="refresh-sync-btn" class="icon-btn" title="Force Refresh">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="23 4 23 10 17 10"></polyline>
+                            <polyline points="1 20 1 14 7 14"></polyline>
+                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                        </svg>
+                    </button>
+                </div>
+            </header>
+
+            <div class="video-wrapper">
+                <img id="pikvm-stream" class="pikvm-stream" src="/api/snapshot" alt="PiKVM Screen Capture">
+                <div id="loader-overlay" class="loader-overlay hidden">
+                    <div class="spinner"></div>
+                    <p id="operator-status-text">Starting Operator loop...</p>
+                </div>
+            </div>
+        </main>
+
         <aside class="chat-container glass-panel">
             <header class="chat-header">
                 <h1>AI Operator Terminal</h1>
@@ -32,29 +55,6 @@
                 </button>
             </div>
         </aside>
-
-        <main class="display-container glass-panel">
-            <header class="display-header">
-                <h2>Live Hardware Output</h2>
-                <div class="header-controls">
-                    <button id="refresh-sync-btn" class="icon-btn" title="Force Refresh">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <polyline points="23 4 23 10 17 10"></polyline>
-                            <polyline points="1 20 1 14 7 14"></polyline>
-                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                        </svg>
-                    </button>
-                </div>
-            </header>
-
-            <div class="video-wrapper">
-                <img id="pikvm-stream" class="pikvm-stream" src="/api/snapshot" alt="PiKVM Screen Capture">
-                <div id="loader-overlay" class="loader-overlay hidden">
-                    <div class="spinner"></div>
-                    <p id="operator-status-text">Starting Operator loop...</p>
-                </div>
-            </div>
-        </main>
     </div>
 
     <script>
@@ -252,46 +252,98 @@
             const recognition = new SpeechRecognition();
             recognition.continuous = false;
             recognition.interimResults = false;
+            recognition.lang = 'en-US';
 
-            micBtn.addEventListener('mousedown', () => {
+            let isListening = false;
+
+            const startListening = (e) => {
+                if (e) e.preventDefault();
+                if (isListening) return;
+                
                 try {
+                    console.log("SpeechRecognition: Starting...");
                     recognition.start();
-                    micBtn.style.color = '#ff4a4a';
-                    chatInput.placeholder = 'Listening (Hold)...';
-                } catch (e) {
-                    if (e.name !== 'InvalidStateError') {
-                        alert('Microphone error: ' + e.message + '\nEnsure you are accessing via HTTPS or localhost.');
+                    isListening = true;
+                    micBtn.classList.add('recording');
+                    micBtn.textContent = '...';
+                    chatInput.placeholder = 'Listening...';
+                } catch (err) {
+                    console.error("SpeechRecognition Start Error:", err);
+                    if (err.name === 'InvalidStateError') {
+                        // Already started, ignore
+                    } else {
+                        addMessage('error', 'Microphone failed: ' + err.message);
                     }
                 }
-            });
+            };
 
-            const stopListening = () => {
+            const stopListening = (e) => {
+                if (e) e.preventDefault();
+                if (!isListening) return;
+                
+                console.log("SpeechRecognition: Stopping...");
                 recognition.stop();
-                micBtn.style.color = 'inherit';
+                isListening = false;
+                micBtn.classList.remove('recording');
+                micBtn.textContent = 'Mic';
                 chatInput.placeholder = "e.g. Type 'admin' in the login box and submit...";
             };
 
+            // Support both desktop and touch
+            micBtn.addEventListener('mousedown', startListening);
             micBtn.addEventListener('mouseup', stopListening);
             micBtn.addEventListener('mouseleave', stopListening);
+            
+            micBtn.addEventListener('touchstart', startListening, { passive: false });
+            micBtn.addEventListener('touchend', stopListening, { passive: false });
+
+            recognition.onstart = () => {
+                console.log("SpeechRecognition: onstart fired");
+            };
 
             recognition.onresult = (event) => {
+                console.log("SpeechRecognition: onresult fired", event);
                 let transcript = '';
                 for (let i = event.resultIndex; i < event.results.length; ++i) {
-                    transcript += event.results[i][0].transcript;
+                    if (event.results[i].isFinal) {
+                        transcript += event.results[i][0].transcript;
+                    }
                 }
-                chatInput.value += (chatInput.value ? ' ' : '') + transcript;
+                if (transcript) {
+                    chatInput.value += (chatInput.value ? ' ' : '') + transcript;
+                }
             };
 
             recognition.onerror = (event) => {
-                console.error('Speech error:', event.error);
+                console.error('SpeechRecognition: onerror', event.error);
+                isListening = false;
+                micBtn.classList.remove('recording');
+                micBtn.textContent = 'Mic';
+                
                 if (event.error === 'not-allowed') {
-                    alert('Microphone access denied. Please allow microphone permissions or use HTTPS/localhost.');
+                    addMessage('error', 'Microphone access denied. Please enable permissions.');
+                } else if (event.error === 'network') {
+                    addMessage('error', 'Speech recognition requires an internet connection.');
+                } else if (event.error === 'no-speech') {
+                    // Just stop silently
+                } else {
+                    addMessage('error', 'Speech error: ' + event.error);
                 }
-                stopListening();
             };
 
-            recognition.onend = stopListening;
+            recognition.onend = () => {
+                console.log("SpeechRecognition: onend fired");
+                isListening = false;
+                micBtn.classList.remove('recording');
+                micBtn.textContent = 'Mic';
+            };
+            
+            // Helpful check for user
+            if (!window.isSecureContext && window.location.hostname !== 'localhost') {
+                console.warn("SpeechRecognition usually requires HTTPS or Localhost.");
+            }
         } else {
+            console.error("SpeechRecognition API not supported in this browser.");
             micBtn.style.display = 'none';
         }
     </script>
