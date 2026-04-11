@@ -43,15 +43,22 @@ function buildBridgeUrl(route, query = {}) {
 
 async function bridgeFetch(route, options = {}) {
   const { method = 'GET', data, query, headers = {} } = options;
-  return fetch(buildBridgeUrl(route, query), {
-    method,
-    headers: {
-      'Authorization': `Bearer ${bridgeToken}`,
-      ...(data !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...headers,
-    },
-    body: data !== undefined ? JSON.stringify(data) : undefined,
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30_000); // 30s hard timeout
+  try {
+    return await fetch(buildBridgeUrl(route, query), {
+      method,
+      signal: controller.signal,
+      headers: {
+        'Authorization': `Bearer ${bridgeToken}`,
+        ...(data !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...headers,
+      },
+      body: data !== undefined ? JSON.stringify(data) : undefined,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function bridgePost(path, data) {
@@ -102,6 +109,24 @@ async function bridgeGetBytes(route, query) {
   };
 }
 
+// Fetch snapshot with up to `retries` retries on 503 (streamer warmup).
+async function bridgeGetBytesWithRetry(route, query, retries = 2) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await bridgeGetBytes(route, query);
+    } catch (err) {
+      lastErr = err;
+      if (err.status === 503 && attempt < retries) {
+        await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); // 1.5s, 3s
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 function normalizeSessionId(value) {
   if (typeof value !== 'string' || !value.trim()) return 'default';
   return value.trim().slice(0, 128);
@@ -147,27 +172,46 @@ function mapPiKvmKey(value) {
   const lower = key.toLowerCase();
 
   if (['ctrl', 'control', 'leftctrl'].includes(lower)) return 'ControlLeft';
+  if (['rctrl', 'rightctrl'].includes(lower)) return 'ControlRight';
   if (['shift', 'leftshift'].includes(lower)) return 'ShiftLeft';
+  if (['rshift', 'rightshift'].includes(lower)) return 'ShiftRight';
   if (['alt', 'leftalt'].includes(lower)) return 'AltLeft';
+  if (['ralt', 'rightalt', 'altgr'].includes(lower)) return 'AltRight';
   if (['win', 'super', 'cmd', 'leftmeta', 'meta'].includes(lower)) return 'MetaLeft';
+  if (['rwin', 'rightmeta'].includes(lower)) return 'MetaRight';
   if (['enter', 'return'].includes(lower)) return 'Enter';
   if (['esc', 'escape'].includes(lower)) return 'Escape';
+  if (['backspace', 'bsp', 'back'].includes(lower)) return 'Backspace';
   if (['del', 'delete'].includes(lower)) return 'Delete';
+  if (['ins', 'insert'].includes(lower)) return 'Insert';
   if (['tab'].includes(lower)) return 'Tab';
   if (['space', 'spacebar'].includes(lower)) return 'Space';
+  if (['home'].includes(lower)) return 'Home';
+  if (['end'].includes(lower)) return 'End';
+  if (['pgup', 'pageup'].includes(lower)) return 'PageUp';
+  if (['pgdn', 'pgdown', 'pagedown'].includes(lower)) return 'PageDown';
   if (['up', 'arrowup'].includes(lower)) return 'ArrowUp';
   if (['down', 'arrowdown'].includes(lower)) return 'ArrowDown';
   if (['left', 'arrowleft'].includes(lower)) return 'ArrowLeft';
   if (['right', 'arrowright'].includes(lower)) return 'ArrowRight';
+  if (['capslock', 'caps'].includes(lower)) return 'CapsLock';
+  if (['printscreen', 'prtsc'].includes(lower)) return 'PrintScreen';
+  if (['scrolllock'].includes(lower)) return 'ScrollLock';
+  if (['pause', 'break'].includes(lower)) return 'Pause';
+  if (['numlock'].includes(lower)) return 'NumLock';
+  // F-keys
+  const fMatch = lower.match(/^f(\d+)$/);
+  if (fMatch) return `F${fMatch[1]}`;
+  // Single letters/digits
   if (lower.length === 1 && /[a-z]/.test(lower)) return 'Key' + lower.toUpperCase();
   if (lower.length === 1 && /[0-9]/.test(lower)) return 'Digit' + lower;
+  // Pass through anything already in USB HID format
   return key;
 }
 
 async function fetchSnapshotDataUri() {
-  const snapshot = await bridgeGetBytes('/snapshot');
-  const mimeType = snapshot.contentType || 'image/jpeg';
-  // Guard: if the bridge returned an error (JSON), don't send it as an image
+  const snapshot = await bridgeGetBytesWithRetry('/snapshot'); // retries on 503
+  const mimeType = snapshot.contentType?.split(';')[0].trim() || 'image/jpeg';
   const isImage = mimeType.startsWith('image/');
   if (!isImage) {
     const preview = snapshot.data.toString('utf8').slice(0, 200);
@@ -379,45 +423,53 @@ Only output ONE tool call at a time to force sequential reasoning. When the task
               await bridgePost('/mouse/move', { to_x: scaledX, to_y: scaledY });
               toolResult = `Mouse moved to ${args.x}, ${args.y}.`;
             } else if (name === "pikvm_mouse_click") {
+              const button = args.button || 'left';
               if (Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y))) {
                 const resolution = await getScreenResolution();
                 const scaledX = scaleCoordinate(args.x, resolution.width);
                 const scaledY = scaleCoordinate(args.y, resolution.height);
-                await bridgePost('/mouse/move', { to_x: scaledX, to_y: scaledY });
+                await bridgePostWithRetry('/mouse/move', { to_x: scaledX, to_y: scaledY });
                 await new Promise(r => setTimeout(r, 100));
               }
-              await bridgePost('/mouse/button', { button: args.button, state: true });
-              await new Promise(r => setTimeout(r, 200)); // Increase to 200ms to avoid OS-level debouncing filters
-              await bridgePost('/mouse/button', { button: args.button, state: false });
-              toolResult = `Clicked ${args.button}.`;
+              // Always ensure button is released even if press throws
+              try {
+                await bridgePostWithRetry('/mouse/button', { button, state: true });
+                await new Promise(r => setTimeout(r, 200));
+              } finally {
+                await bridgePostWithRetry('/mouse/button', { button, state: false }).catch(() => {});
+              }
+              toolResult = `Clicked ${button}.`;
             } else if (name === "pikvm_send_key") {
               const mappedKey = mapPiKvmKey(args.key);
-              // Explicit Down/Up toggle required for reliability
-              await bridgePost('/key', { key: mappedKey, state: true });
-              await new Promise(r => setTimeout(r, 80)); 
-              await bridgePost('/key', { key: mappedKey, state: false });
-              toolResult = `Sent key ${args.key}.`;
+              // Explicit Down/Up with retry for reliability
+              await bridgePostWithRetry('/key', { key: mappedKey, state: true });
+              await new Promise(r => setTimeout(r, 80));
+              await bridgePostWithRetry('/key', { key: mappedKey, state: false });
+              toolResult = `Sent key ${args.key} (mapped: ${mappedKey}).`;
             } else if (name === "pikvm_send_shortcut") {
               const keys = args.keys.split('+').map(k => k.trim());
               const mappedKeys = keys.map(mapPiKvmKey);
-              // Send key-down for all keys, then key-up in reverse — with
-              // per-key delays so slow HID firmware (e.g. MetaLeft) won't 504.
+              // Press all keys down (with delays for slow HID firmware like MetaLeft)
               for (const key of mappedKeys) {
-                await bridgePostWithRetry('/key', { key, state: true, finish: false });
+                await bridgePostWithRetry('/key', { key, state: true });
                 await new Promise(r => setTimeout(r, 60));
               }
-              // Small hold time so the OS registers the chord
-              await new Promise(r => setTimeout(r, 80));
+              await new Promise(r => setTimeout(r, 80)); // hold chord
+              // Release in reverse order
               for (const key of [...mappedKeys].reverse()) {
-                await bridgePostWithRetry('/key', { key, state: false, finish: false });
+                await bridgePostWithRetry('/key', { key, state: false });
                 await new Promise(r => setTimeout(r, 60));
               }
-              toolResult = `Sent shortcut ${args.keys}.`;
+              toolResult = `Sent shortcut ${args.keys} (mapped: ${mappedKeys.join('+')}).`;
             } else if (name === "get_screen_snapshot") {
               try {
-                toolResult = await fetchSnapshotDataUri();
+                const dataUri = await fetchSnapshotDataUri();
+                sendEvent('snapshot', dataUri);
+                sendEvent('status', `Result: Snapshot captured (${Math.round(dataUri.length/1024)}KB)`);
+                // Return the snapshot as a proper image_url for OpenAI vision
+                toolResult = { type: 'image', dataUri };
               } catch (snapErr) {
-                toolResult = `Snapshot unavailable: ${snapErr.message}`;
+                toolResult = { type: 'error', message: snapErr.message };
                 sendEvent('error', snapErr.message);
               }
             } else {
@@ -434,25 +486,32 @@ Only output ONE tool call at a time to force sequential reasoning. When the task
             sendEvent('error', e.message);
           }
 
-          if (name === "get_screen_snapshot" && toolResult.startsWith('data:image')) {
+          // Dispatch tool result back into the conversation
+          if (name === "get_screen_snapshot" && toolResult?.type === 'image') {
+             // Snapshot: ack in tool role, then inject as user image_url so GPT-4o vision sees it
              activeMessages.push({
                 role: "tool",
                 tool_call_id: toolCall.id,
-                content: "Snapshot captured successfully. The latest screen view is attached in the next user message."
+                content: `Screen captured (${Math.round(toolResult.dataUri.length / 1024)}KB JPEG). The screenshot is attached below.`
              });
              activeMessages.push({
                 role: "user",
-                content: [
-                    { type: "image_url", image_url: { url: toolResult } }
-                ]
+                content: [{ type: "image_url", image_url: { url: toolResult.dataUri, detail: "high" } }]
+             });
+          } else if (name === "get_screen_snapshot" && toolResult?.type === 'error') {
+             activeMessages.push({
+                role: "tool",
+                tool_call_id: toolCall.id,
+                content: `Snapshot failed: ${toolResult.message}. The screen may not be available right now.`
              });
           } else {
              activeMessages.push({
                 role: "tool",
                 tool_call_id: toolCall.id,
-                content: toolResult
+                content: String(toolResult)
              });
           }
+
         }
       } else {
         isDone = true;
