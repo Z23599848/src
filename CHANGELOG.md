@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New Testing & Evaluation chapter (~2,000 words): 34 automated tests, 5 end-to-end scenarios, latency analysis, failure mode catalogue.
 - Conclusion expanded (~800 words): contributions summary, limitations, 4 future work directions.
 - `.dockerignore` added — prevents secrets, tests, and docs from leaking into Docker image layers.
+- Hierarchical supervisor layer above the PiKVM tools: mode classification, mission runner, OpenCUA adapter, run logs, and dry-run/execute policies.
+- Virtual media bridge endpoints and client helpers for PiKVM MSD workflows (`/msd`, `/msd/write_remote`, `/msd/params`, `/msd/connected`, `/msd/remove`, `/msd/reset`).
+- Two new MCP tools for higher-level orchestration: `pikvm_supervisor_assess_machine` and `pikvm_supervisor_run_mission`.
+- Windows helper scripts for loading local `.env` files, starting the bridge, launching the MCP server, and running supervisor checks from a controller workstation.
+- Optional OpenCUA environment variables in `open-operator-pikvm-mcp/.env.example` for OpenAI-compatible local or remote model serving.
 
 ### Changed
 - `PROTOCOL_VERSION` in `mcp-server.mjs` corrected and annotated with a link to the MCP specification.

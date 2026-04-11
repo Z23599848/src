@@ -1,0 +1,30 @@
+# ── Secrets (NEVER commit these) ─────────────────────────────────────────────
+.env
+pikvm-agent-bridge/.env
+open-operator-pikvm-mcp/.env
+*.env
+
+# ── Node / npm ────────────────────────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+.npm/
+.tmp-node/
+
+# ── Temp / debug logs ─────────────────────────────────────────────────────────
+.tmp-*.log
+.tmp-*.err.log
+.tmp-*.out.log
+*.log
+
+# ── OS / editor ───────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# ── Build artefacts ───────────────────────────────────────────────────────────
+dist/
+build/
+
+# ── Temporary scripts (one-off maintenance) ───────────────────────────────────
+pikvm_*.sh

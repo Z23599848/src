@@ -201,7 +201,14 @@ function upstreamUrl(cfg, route, query = {}) {
   return url;
 }
 
-function requestPiKvm(cfg, method, route, { query, body, headers } = {}) {
+const shouldRetryPiKvmError = (method, error, attempt, maxAttempts) => {
+  if (method !== "GET" || attempt >= maxAttempts) return false;
+  if (!(error instanceof HttpError)) return false;
+  const upstreamStatus = Number(error.details?.status ?? error.status);
+  return upstreamStatus >= 500 || upstreamStatus === 0 || upstreamStatus === 502;
+};
+
+async function requestPiKvm(cfg, method, route, { query, body, headers } = {}) {
   const url = upstreamUrl(cfg, route, query);
   const transport = url.protocol === "https:" ? https : http;
   const raw = typeof body === "string" ? Buffer.from(body, "utf8") : Buffer.isBuffer(body) ? body : undefined;
@@ -213,36 +220,51 @@ function requestPiKvm(cfg, method, route, { query, body, headers } = {}) {
   };
   if (raw && !requestHeaders["Content-Length"]) requestHeaders["Content-Length"] = raw.length;
 
-  return new Promise((resolve, reject) => {
-    const req = transport.request(
-      {
-        protocol: url.protocol,
-        hostname: url.hostname,
-        port: url.port || (url.protocol === "https:" ? 443 : 80),
-        path: `${url.pathname}${url.search}`,
-        method,
-        headers: requestHeaders,
-        rejectUnauthorized: !cfg.insecureTls,
-      },
-      (res) => {
-        const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
-        res.on("end", () => {
-          const payload = Buffer.concat(chunks);
-          const status = res.statusCode || 500;
-          if (status >= 400) {
-            reject(new HttpError("PiKVM request failed", status < 500 ? 502 : status, { route, status, body: payload.toString("utf8") }));
-            return;
-          }
-          resolve({ status, headers: res.headers, body: payload, type: String(res.headers["content-type"] || "") });
-        });
-      },
-    );
-    req.setTimeout(cfg.timeoutMs, () => req.destroy(new HttpError("PiKVM request timed out", 504, { route })));
-    req.on("error", (error) => reject(error instanceof HttpError ? error : new HttpError(error.message, 502, { route })));
-    if (raw) req.write(raw);
-    req.end();
-  });
+  const maxAttempts = method === "GET" ? 3 : 1;
+  let lastError;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const req = transport.request(
+          {
+            protocol: url.protocol,
+            hostname: url.hostname,
+            port: url.port || (url.protocol === "https:" ? 443 : 80),
+            path: `${url.pathname}${url.search}`,
+            method,
+            headers: requestHeaders,
+            rejectUnauthorized: !cfg.insecureTls,
+          },
+          (res) => {
+            const chunks = [];
+            res.on("data", (chunk) => chunks.push(chunk));
+            res.on("end", () => {
+              const payload = Buffer.concat(chunks);
+              const status = res.statusCode || 500;
+              if (status >= 400) {
+                reject(new HttpError("PiKVM request failed", status < 500 ? 502 : status, { route, status, body: payload.toString("utf8") }));
+                return;
+              }
+              resolve({ status, headers: res.headers, body: payload, type: String(res.headers["content-type"] || "") });
+            });
+          },
+        );
+        req.setTimeout(cfg.timeoutMs, () => req.destroy(new HttpError("PiKVM request timed out", 504, { route })));
+        req.on("error", (error) => reject(error instanceof HttpError ? error : new HttpError(error.message, 502, { route })));
+        if (raw) req.write(raw);
+        req.end();
+      });
+    } catch (error) {
+      lastError = error instanceof HttpError ? error : new HttpError(error.message, 502, { route });
+      if (!shouldRetryPiKvmError(method, lastError, attempt, maxAttempts)) {
+        throw lastError;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+    }
+  }
+
+  throw lastError ?? new HttpError("PiKVM request failed", 502, { route });
 }
 
 async function jsonPiKvm(cfg, method, route, options = {}) {
@@ -331,7 +353,29 @@ export function createServer(cfg = loadConfig()) {
         json(res, 200, {
           ok: true,
           service: "pikvm-agent-bridge",
-          routes: ["/health", "/openapi.json", "/state", "/snapshot", "/ocr", "/type", "/shortcut", "/key", "/mouse/button", "/mouse/move", "/mouse/relative", "/mouse/wheel", "/hid/reset", "/hid/connected", "/power"],
+          routes: [
+            "/health",
+            "/openapi.json",
+            "/state",
+            "/snapshot",
+            "/ocr",
+            "/type",
+            "/shortcut",
+            "/key",
+            "/mouse/button",
+            "/mouse/move",
+            "/mouse/relative",
+            "/mouse/wheel",
+            "/hid/reset",
+            "/hid/connected",
+            "/power",
+            "/msd",
+            "/msd/write_remote",
+            "/msd/params",
+            "/msd/connected",
+            "/msd/remove",
+            "/msd/reset",
+          ],
         });
         return;
       }
@@ -419,8 +463,18 @@ export function createServer(cfg = loadConfig()) {
       if (url.pathname === "/shortcut" && req.method === "POST") {
         const body = await readJson(req, 16 * 1024);
         const keys = keysArg(body.keys);
-        const response = await jsonPiKvm(cfg, "POST", "/api/hid/events/send_shortcut", { query: { keys } });
-        json(res, 200, { ok: true, keys, result: response.result ?? {} });
+        
+        try {
+            for (const key of keys) {
+                await jsonPiKvm(cfg, "POST", "/api/hid/events/send_key", { query: { key, state: true, finish: false } });
+            }
+            for (let i = keys.length - 1; i >= 0; i--) {
+                await jsonPiKvm(cfg, "POST", "/api/hid/events/send_key", { query: { key: keys[i], state: false, finish: i === 0 } });
+            }
+            json(res, 200, { ok: true, keys, result: { message: "Shortcut emulated successfully" } });
+        } catch(e) {
+            throw e;
+        }
         return;
       }
 
@@ -485,6 +539,66 @@ export function createServer(cfg = loadConfig()) {
         if (connected === undefined) throw new HttpError("connected is required");
         const response = await jsonPiKvm(cfg, "POST", "/api/hid/set_connected", { query: { connected } });
         json(res, 200, { ok: true, connected, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/msd" && req.method === "GET") {
+        const response = await jsonPiKvm(cfg, "GET", "/api/msd");
+        json(res, 200, { ok: true, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/msd/write_remote" && req.method === "POST") {
+        const body = await readJson(req, 16 * 1024);
+        const remoteUrl = stringy(body.url, "url", 2048);
+        const image = body.image === undefined ? undefined : stringy(body.image, "image", 256);
+        const timeout = body.timeout === undefined ? undefined : integer(body.timeout, "timeout", 0, 86_400);
+        const response = await jsonPiKvm(cfg, "POST", "/api/msd/write_remote", {
+          query: { url: remoteUrl, image, timeout },
+        });
+        json(res, 200, { ok: true, result: response.result ?? {}, url: remoteUrl, ...(image ? { image } : {}) });
+        return;
+      }
+
+      if (url.pathname === "/msd/params" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const image = body.image === undefined ? undefined : stringy(body.image, "image", 256);
+        const cdrom = optionalBool(body.cdrom);
+        const rw = optionalBool(body.rw);
+        if (image === undefined && cdrom === undefined && rw === undefined) {
+          throw new HttpError("At least one of image, cdrom, or rw must be provided");
+        }
+        const response = await jsonPiKvm(cfg, "POST", "/api/msd/set_params", {
+          query: { image, cdrom, rw },
+        });
+        json(res, 200, { ok: true, result: response.result ?? {}, ...(image ? { image } : {}), ...(cdrom !== undefined ? { cdrom } : {}), ...(rw !== undefined ? { rw } : {}) });
+        return;
+      }
+
+      if (url.pathname === "/msd/connected" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const connected = optionalBool(body.connected);
+        if (connected === undefined) throw new HttpError("connected is required");
+        const response = await jsonPiKvm(cfg, "POST", "/api/msd/set_connected", {
+          query: { connected },
+        });
+        json(res, 200, { ok: true, connected, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/msd/remove" && req.method === "POST") {
+        const body = await readJson(req, 8 * 1024);
+        const image = stringy(body.image, "image", 256);
+        const response = await jsonPiKvm(cfg, "POST", "/api/msd/remove", {
+          query: { image },
+        });
+        json(res, 200, { ok: true, image, result: response.result ?? {} });
+        return;
+      }
+
+      if (url.pathname === "/msd/reset" && req.method === "POST") {
+        const response = await jsonPiKvm(cfg, "POST", "/api/msd/reset");
+        json(res, 200, { ok: true, result: response.result ?? {} });
         return;
       }
 

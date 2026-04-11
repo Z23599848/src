@@ -101,6 +101,12 @@ function createMockPiKvm() {
       case "/api/hid/reset":
       case "/api/hid/set_connected":
       case "/api/atx/power":
+      case "/api/msd":
+      case "/api/msd/write_remote":
+      case "/api/msd/set_params":
+      case "/api/msd/set_connected":
+      case "/api/msd/remove":
+      case "/api/msd/reset":
         return jp(OK_JSON);
 
       default:
@@ -187,6 +193,9 @@ describe("pikvm-agent-bridge", async () => {
     assert.equal(data.service, "pikvm-agent-bridge");
     assert.ok(Array.isArray(data.routes));
     for (const expected of ["/health", "/snapshot", "/ocr", "/power"]) {
+      assert.ok(data.routes.includes(expected), `routes should include ${expected}`);
+    }
+    for (const expected of ["/msd", "/msd/write_remote", "/msd/params", "/msd/connected"]) {
       assert.ok(data.routes.includes(expected), `routes should include ${expected}`);
     }
   });
@@ -304,6 +313,47 @@ describe("pikvm-agent-bridge", async () => {
       method: "POST",
       token:  TOKEN,
       body:   { connected: true },
+    });
+    assert.equal(status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(data.connected, true);
+  });
+
+  test("GET /msd returns virtual media state", async () => {
+    const { status, data } = await req(bridgePort, "/msd", { token: TOKEN });
+    assert.equal(status, 200);
+    assert.equal(data.ok, true);
+  });
+
+  test("POST /msd/write_remote forwards the remote image URL", async () => {
+    const { status, data } = await req(bridgePort, "/msd/write_remote", {
+      method: "POST",
+      token: TOKEN,
+      body: { url: "https://example.invalid/ubuntu.iso", image: "ubuntu.iso" },
+    });
+    assert.equal(status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(data.image, "ubuntu.iso");
+  });
+
+  test("POST /msd/params updates virtual media parameters", async () => {
+    const { status, data } = await req(bridgePort, "/msd/params", {
+      method: "POST",
+      token: TOKEN,
+      body: { image: "ubuntu.iso", cdrom: true, rw: false },
+    });
+    assert.equal(status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(data.image, "ubuntu.iso");
+    assert.equal(data.cdrom, true);
+    assert.equal(data.rw, false);
+  });
+
+  test("POST /msd/connected toggles virtual media connectivity", async () => {
+    const { status, data } = await req(bridgePort, "/msd/connected", {
+      method: "POST",
+      token: TOKEN,
+      body: { connected: true },
     });
     assert.equal(status, 200);
     assert.equal(data.ok, true);

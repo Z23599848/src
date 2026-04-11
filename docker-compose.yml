@@ -58,6 +58,27 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # ── openai-operator ────────────────────────────────────────────────────────
+  # A custom Operator interface directly invoking OpenAI APIs and hitting the PiKVM bridge
+  openai-operator:
+    build:
+      context: ./openai-operator-ui
+    container_name: src-openai-operator
+    restart: unless-stopped
+    ports:
+      - "3000:8080" # Exposed on port 3000 for user access
+    env_file:
+      - ./.env                           # OPENAI_API_KEY (root secrets, git-ignored)
+      - ./pikvm-agent-bridge/.env        # BRIDGE_TOKEN and PiKVM settings
+    environment:
+      - PIKVM_BRIDGE_BASE_URL=http://bridge:${BRIDGE_PORT:-8787}
+      # The token is pulled in from pikvm-agent-bridge/.env via env_file as BRIDGE_TOKEN
+      - PIKVM_BRIDGE_TOKEN=${BRIDGE_TOKEN}
+    depends_on:
+      - bridge
+    networks:
+      - src-net
+
 networks:
   src-net:
     driver: bridge
