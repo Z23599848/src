@@ -2,16 +2,20 @@
   "name": "openai-operator-ui",
   "version": "1.0.0",
   "description": "Operator interface for PiKVM using OpenAI Computer Use docs",
-  "main": "server.js",
+  "main": "main.js",
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "electron:start": "electron ."
   },
   "dependencies": {
-    "express": "^4.19.2",
-    "openai": "^4.33.0",
-    "multer": "^1.4.5-lts.1",
     "cors": "^2.8.5",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "electron": "^41.2.0",
+    "electron-builder": "^26.8.1",
+    "express": "^4.19.2",
+    "jimp": "^0.22.12",
+    "multer": "^1.4.5-lts.1",
+    "openai": "^4.33.0"
   }
 }

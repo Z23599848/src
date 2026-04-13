@@ -4,6 +4,7 @@ import { OpenAI } from 'openai';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import jimp from 'jimp';
 
 dotenv.config();
 
@@ -221,6 +222,46 @@ async function fetchSnapshotDataUri() {
   return `data:${mimeType};base64,${b64}`;
 }
 
+async function addCoordinateGridToImage(base64DataUri) {
+  try {
+    const b64 = base64DataUri.split(',')[1];
+    const buffer = Buffer.from(b64, 'base64');
+    const image = await jimp.read(buffer);
+    const w = image.bitmap.width;
+    const h = image.bitmap.height;
+    for (let x = 1; x < 10; x++) {
+      const px = Math.floor((w * x) / 10);
+      for (let y = 0; y < h; y += 15) {
+        image.setPixelColor(0xFF0000FF, px, y);
+        image.setPixelColor(0xFF0000FF, px, y + 1);
+        image.setPixelColor(0xFF0000FF, px, y + 2);
+        image.setPixelColor(0xFF0000FF, px, y + 3);
+        image.setPixelColor(0xFF0000FF, px, y + 4);
+      }
+    }
+    for (let y = 1; y < 10; y++) {
+      const py = Math.floor((h * y) / 10);
+      for (let x = 0; x < w; x += 15) {
+        image.setPixelColor(0xFF0000FF, x, py);
+        image.setPixelColor(0xFF0000FF, x + 1, py);
+        image.setPixelColor(0xFF0000FF, x + 2, py);
+        image.setPixelColor(0xFF0000FF, x + 3, py);
+        image.setPixelColor(0xFF0000FF, x + 4, py);
+      }
+    }
+    const font = await jimp.loadFont(jimp.FONT_SANS_16_WHITE);
+    for (let i = 1; i <= 9; i++) {
+       image.print(font, Math.floor((w * i) / 10) + 5, 5, `${i}00`);
+       image.print(font, 5, Math.floor((h * i) / 10) + 5, `${i}00`);
+    }
+    const outBuffer = await image.getBufferAsync(jimp.MIME_JPEG);
+    return `data:image/jpeg;base64,${outBuffer.toString('base64')}`;
+  } catch(e) {
+    console.error("Grid Overlay Failed", e);
+    return base64DataUri; // Fallback to raw image seamlessly if Jimp fails
+  }
+}
+
 function getOpenAIClient() {
   if (openaiClient) return openaiClient;
   const apiKey = process.env.OPENAI_API_KEY?.trim();
@@ -380,142 +421,121 @@ app.post('/api/chat', async (req, res) => {
       }
 
       sendEvent('status', 'Thinking...');
+
+      const rawDataUri = await fetchSnapshotDataUri();
+      const gridDataUri = await addCoordinateGridToImage(rawDataUri);
+
+      // Ensure the history contains the latest image with the grid
+      const promptMessages = [...activeMessages];
+      promptMessages[promptMessages.length - 1].content = [
+        { type: "text", text: "(Latest Desktop Appearance attached below)" },
+        { type: "image_url", image_url: { url: gridDataUri, detail: "high" } }
+      ];
+
       const completion = await getOpenAIClient().chat.completions.create({
         model: "gpt-4o",
         messages: [
             { role: "system", content: `You are an autonomous AI Operator controlling a machine via PiKVM. You CAN and DO see screenshots.
+The screenshot is overlaid with a red dashed 10x10 Coordinate Grid scaling from 0 to 1000 in both X and Y axis.
 
 CRITICAL DIRECTIVES:
-1. BEHAVIOR: You are an intelligent Operator. Act like a human. Evaluate the visual screenshot FIRST. If your goal is to interact with the desktop, ensure it is clearly visible. If windows are in the way, close or minimize them using native OS shortcuts or the mouse. Do NOT execute hardcoded sequences blindly!
-2. DESKTOP INTERACTION: If you create a folder via 'ctrl+shift+n', the OS Desktop MUST have active keyboard focus. To gain focus, explicitly left-click on an empty spot on the desktop background FIRST, then trigger the shortcut.
-3. CAUSE AND EFFECT: You are strictly forbidden from chaining tool calls blindly. After EVERY interaction, you MUST call 'get_screen_snapshot' to verify the UI state changed. Do not repeat failed actions in an infinite loop! If an action fails, try a different approach.
-4. COORDINATES: The screen is dynamically mapped 0 to 1000 for both X and Y.
-5. SHORTCUTS: Use 'pikvm_send_shortcut' (e.g., {"keys":"win+d"}). For single keys, use 'pikvm_send_key' ({"key":"Enter"}). 
+1. Evaluate the visual screenshot completely.
+2. Formulate a 'thought' about what to do next based on your goal.
+3. Decide on exactly ONE 'nextAction' from the allowed Types. Use the 10x10 dashed Grid to accurately guess coordinates (0 to 1000). 
+   - ClickAction: { "action": "click", "button": "left|right", "x": number, "y": number }
+   - TypeAction: { "action": "type", "text": "string" }
+   - KeyAction: { "action": "key", "key": "Enter|Escape|Tab|Backspace|..." }
+   - ShortcutAction: { "action": "shortcut", "keys": "ctrl+c" }
+   - DoneAction: { "action": "done", "message": "Task complete." }
 
-Only output ONE tool call at a time to force sequential reasoning. When the task is visually confirmed complete, answer the user.` },
-            ...activeMessages
+OUTPUT FORMAT (JSON Object):
+{
+  "thought": "I need to click the start menu located at X=10, Y=980",
+  "nextAction": { "action": "click", "button": "left", "x": 10, "y": 980 }
+}` },
+            ...promptMessages
         ],
-        tools: pikvmTools,
-        tool_choice: "auto",
-        parallel_tool_calls: false,
+        response_format: { type: "json_object" },
         max_tokens: 1024
       });
 
       const msg = completion.choices[0].message;
-      activeMessages.push(msg);
+      let parsedResponse;
+      try {
+          parsedResponse = JSON.parse(msg.content);
+      } catch(e) {
+          throw new Error("AI returned invalid JSON: " + msg.content);
+      }
 
-      if (msg.tool_calls && msg.tool_calls.length > 0) {
-        for (const toolCall of msg.tool_calls) {
-          const name = toolCall.function.name;
-          const args = JSON.parse(toolCall.function.arguments);
-          let toolResult = "";
+      sendEvent('status', `Thought: ${parsedResponse.thought}`);
+      const action = parsedResponse.nextAction;
 
-          try {
-            console.log(`Executing Operator Tool: ${name}`, args);
-            sendEvent('status', `Executing: ${name}(${JSON.stringify(args)})`);
-            if (name === "pikvm_type_text") {
-              await bridgePost('/type', { text: String(args.text ?? '') });
-              toolResult = "Text typed.";
-            } else if (name === "pikvm_mouse_move") {
+      if (action && action.action !== "done") {
+        let toolResult = "";
+        try {
+          console.log(`Executing Action: ${action.action}`, action);
+          sendEvent('status', `Executing: ${action.action}(${JSON.stringify(action)})`);
+          
+          if (action.action === "type") {
+            await bridgePost('/type', { text: String(action.text ?? '') });
+            toolResult = "Text typed.";
+          } else if (action.action === "click") {
+            const button = action.button || 'left';
+            if (Number.isFinite(Number(action.x)) && Number.isFinite(Number(action.y))) {
               const resolution = await getScreenResolution();
-              const scaledX = scaleCoordinate(args.x, resolution.width);
-              const scaledY = scaleCoordinate(args.y, resolution.height);
-              await bridgePost('/mouse/move', { to_x: scaledX, to_y: scaledY });
-              toolResult = `Mouse moved to ${args.x}, ${args.y}.`;
-            } else if (name === "pikvm_mouse_click") {
-              const button = args.button || 'left';
-              if (Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y))) {
-                const resolution = await getScreenResolution();
-                const scaledX = scaleCoordinate(args.x, resolution.width);
-                const scaledY = scaleCoordinate(args.y, resolution.height);
-                await bridgePostWithRetry('/mouse/move', { to_x: scaledX, to_y: scaledY });
-                await new Promise(r => setTimeout(r, 100));
-              }
-              // Always ensure button is released even if press throws
-              try {
-                await bridgePostWithRetry('/mouse/button', { button, state: true });
-                await new Promise(r => setTimeout(r, 200));
-              } finally {
-                await bridgePostWithRetry('/mouse/button', { button, state: false }).catch(() => {});
-              }
-              toolResult = `Clicked ${button}.`;
-            } else if (name === "pikvm_send_key") {
-              const mappedKey = mapPiKvmKey(args.key);
-              // Explicit Down/Up with retry for reliability
-              await bridgePostWithRetry('/key', { key: mappedKey, state: true });
-              await new Promise(r => setTimeout(r, 80));
-              await bridgePostWithRetry('/key', { key: mappedKey, state: false });
-              toolResult = `Sent key ${args.key} (mapped: ${mappedKey}).`;
-            } else if (name === "pikvm_send_shortcut") {
-              const keys = args.keys.split('+').map(k => k.trim());
-              const mappedKeys = keys.map(mapPiKvmKey);
-              // Press all keys down (with delays for slow HID firmware like MetaLeft)
-              for (const key of mappedKeys) {
-                await bridgePostWithRetry('/key', { key, state: true });
-                await new Promise(r => setTimeout(r, 60));
-              }
-              await new Promise(r => setTimeout(r, 80)); // hold chord
-              // Release in reverse order
-              for (const key of [...mappedKeys].reverse()) {
-                await bridgePostWithRetry('/key', { key, state: false });
-                await new Promise(r => setTimeout(r, 60));
-              }
-              toolResult = `Sent shortcut ${args.keys} (mapped: ${mappedKeys.join('+')}).`;
-            } else if (name === "get_screen_snapshot") {
-              try {
-                const dataUri = await fetchSnapshotDataUri();
-                sendEvent('snapshot', dataUri);
-                sendEvent('status', `Result: Snapshot captured (${Math.round(dataUri.length/1024)}KB)`);
-                // Return the snapshot as a proper image_url for OpenAI vision
-                toolResult = { type: 'image', dataUri };
-              } catch (snapErr) {
-                toolResult = { type: 'error', message: snapErr.message };
-                sendEvent('error', snapErr.message);
-              }
-            } else {
-              toolResult = "Unknown tool.";
+              const scaledX = scaleCoordinate(action.x, resolution.width);
+              const scaledY = scaleCoordinate(action.y, resolution.height);
+              await bridgePostWithRetry('/mouse/move', { to_x: scaledX, to_y: scaledY });
+              await new Promise(r => setTimeout(r, 100));
             }
-            const statusText = typeof toolResult === 'string' 
-              ? toolResult 
-              : (toolResult?.type === 'image' ? 'Snapshot captured' : JSON.stringify(toolResult));
-            sendEvent('status', `Result: ${statusText.substring(0, 50)}${statusText.length > 50 ? '...' : ''}`);
-            
-
-          } catch (e) {
-            toolResult = `Error executing tool: ${e.message}`;
-            sendEvent('error', e.message);
-          }
-
-          // Dispatch tool result back into the conversation
-          if (name === "get_screen_snapshot" && toolResult?.type === 'image') {
-             // Snapshot: ack in tool role, then inject as user image_url so GPT-4o vision sees it
-             activeMessages.push({
-                role: "tool",
-                tool_call_id: toolCall.id,
-                content: `Screen captured (${Math.round(toolResult.dataUri.length / 1024)}KB JPEG). The screenshot is attached below.`
-             });
-             activeMessages.push({
-                role: "user",
-                content: [{ type: "image_url", image_url: { url: toolResult.dataUri, detail: "high" } }]
-             });
-          } else if (name === "get_screen_snapshot" && toolResult?.type === 'error') {
-             activeMessages.push({
-                role: "tool",
-                tool_call_id: toolCall.id,
-                content: `Snapshot failed: ${toolResult.message}. The screen may not be available right now.`
-             });
+            try {
+              await bridgePostWithRetry('/mouse/button', { button, state: true });
+              await new Promise(r => setTimeout(r, 200));
+            } finally {
+              await bridgePostWithRetry('/mouse/button', { button, state: false }).catch(() => {});
+            }
+            toolResult = `Clicked ${button}.`;
+          } else if (action.action === "key") {
+            const mappedKey = mapPiKvmKey(action.key);
+            await bridgePostWithRetry('/key', { key: mappedKey, state: true });
+            await new Promise(r => setTimeout(r, 80));
+            await bridgePostWithRetry('/key', { key: mappedKey, state: false });
+            toolResult = `Sent key ${action.key} (mapped: ${mappedKey}).`;
+          } else if (action.action === "shortcut") {
+            const keys = action.keys.split('+').map(k => k.trim());
+            const mappedKeys = keys.map(mapPiKvmKey);
+            for (const key of mappedKeys) {
+              await bridgePostWithRetry('/key', { key, state: true });
+              await new Promise(r => setTimeout(r, 60));
+            }
+            await new Promise(r => setTimeout(r, 80));
+            for (const key of [...mappedKeys].reverse()) {
+              await bridgePostWithRetry('/key', { key, state: false });
+              await new Promise(r => setTimeout(r, 60));
+            }
+            toolResult = `Sent shortcut ${action.keys}.`;
           } else {
-             activeMessages.push({
-                role: "tool",
-                tool_call_id: toolCall.id,
-                content: String(toolResult)
-             });
+             toolResult = "Unknown action type.";
           }
-
+          sendEvent('status', `Result: ${toolResult}`);
+        } catch (e) {
+          toolResult = `Error executing action: ${e.message}`;
+          sendEvent('error', e.message);
         }
+
+        // Add to history so AI remembers what it did
+        activeMessages.push({
+           role: "assistant",
+           content: JSON.stringify(parsedResponse)
+        });
+        activeMessages.push({
+           role: "user",
+           content: `Action Result: ${toolResult}`
+        });
+
       } else {
         isDone = true;
-        finalResponseText = msg.content;
+        finalResponseText = parsedResponse.thought + (action?.message ? " - " + action.message : "");
       }
     }
 
