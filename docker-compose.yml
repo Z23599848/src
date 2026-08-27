@@ -79,6 +79,29 @@ services:
     networks:
       - src-net
 
+  # ── open-operator-pikvm-mcp ────────────────────────────────────────────────
+  # The MCP server (stdio). In production your MCP client (Claude Desktop,
+  # OpenHands, a custom agent) launches this per-session. For a containerized
+  # deployment you can also run it as a service that your agent execs into.
+  # It talks ONLY to the bridge — never to PiKVM directly.
+  mcp:
+    build:
+      context: ./open-operator-pikvm-mcp
+      dockerfile: Dockerfile
+    image: open-operator-pikvm-mcp:latest
+    container_name: src-mcp
+    restart: unless-stopped
+    env_file:
+      - ./open-operator-pikvm-mcp/.env
+    environment:
+      - PIKVM_BRIDGE_BASE_URL=http://bridge:${BRIDGE_PORT:-8787}
+    depends_on:
+      - bridge
+    networks:
+      - src-net
+    profiles:
+      - mcp   # off by default; enable with: docker compose --profile mcp up -d
+
 networks:
   src-net:
     driver: bridge

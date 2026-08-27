@@ -1,0 +1,18 @@
+{
+  "name": "open-operator-pikvm-mcp",
+  "version": "1.0.0",
+  "description": "MCP server exposing PiKVM hardware control to AI agents via the pikvm-agent-bridge.",
+  "type": "module",
+  "main": "mcp-server.mjs",
+  "bin": { "open-operator-pikvm-mcp": "mcp-server.mjs" },
+  "scripts": {
+    "start": "node mcp-server.mjs",
+    "test": "node --test test/server.test.mjs"
+  },
+  "engines": { "node": ">=20.0.0" },
+  "dependencies": {},
+  "keywords": ["mcp", "pikvm", "kvm", "ai", "agent", "hardware-automation", "air-gapped"],
+  "author": "Ali Ganji <aliganji@labxiii.org>",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/Z23599848/src" }
+}
