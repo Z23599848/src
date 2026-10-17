@@ -1,0 +1,84 @@
+name: SRC checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: openai-operator-ui/package-lock.json
+      - name: Bridge tests
+        working-directory: pikvm-agent-bridge
+        run: npm test
+      - name: MCP contract and integration tests
+        working-directory: open-operator-pikvm-mcp
+        run: npm test
+      - name: Install Operator runtime dependencies
+        working-directory: openai-operator-ui
+        run: npm ci --omit=dev --ignore-scripts
+      - name: Operator tests
+        working-directory: openai-operator-ui
+        run: npm test
+      - name: Audit Operator runtime dependencies
+        working-directory: openai-operator-ui
+        run: npm audit --omit=dev
+
+  docker-builds:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [pikvm-agent-bridge, open-operator-pikvm-mcp, openai-operator-ui]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Validate Compose isolation and environment wiring
+        if: matrix.component == 'pikvm-agent-bridge'
+        run: node --test test/compose-config.test.mjs
+      - name: Build runtime image
+        run: docker build -t src-check ./${{ matrix.component }}
+      - name: Exercise packaged bridge and API specification
+        if: matrix.component == 'pikvm-agent-bridge'
+        run: |
+          docker run --rm --entrypoint node src-check -e "require('node:fs').accessSync('/app/openapi.json')"
+          docker build --target test -t src-bridge-test ./pikvm-agent-bridge
+          docker run --rm src-bridge-test
+      - name: Check packaged Operator startup and authentication
+        if: matrix.component == 'openai-operator-ui'
+        run: |
+          docker run -d --name src-operator-check -e OPERATOR_TOKEN=ci-only-operator-token-not-a-production-secret -e OPERATOR_HOST=0.0.0.0 -p 127.0.0.1:18080:8080 src-check
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/
+          node -e "fetch('http://127.0.0.1:18080/api/session').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"
+      - name: Stop packaged Operator
+        if: always() && matrix.component == 'openai-operator-ui'
+        run: docker rm -f src-operator-check
+
+  go-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pikvm-livekit-daemon-go/go.mod
+          cache-dependency-path: pikvm-livekit-daemon-go/go.sum
+      - name: Build and check experimental Go daemon
+        working-directory: pikvm-livekit-daemon-go
+        run: go test ./...

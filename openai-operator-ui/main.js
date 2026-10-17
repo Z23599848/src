@@ -1,51 +1,40 @@
-import { app, BrowserWindow } from 'electron';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import { app, BrowserWindow, dialog } from 'electron';
+import { startOperatorServer } from './server.js';
 
-// Convert ESM module URLs to file paths
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Boot up the Express Server dynamically
-import('./server.js').catch(err => {
-    console.error("Failed to boot backend server:", err);
-});
-
+let runtime;
 let mainWindow;
+let quitting = false;
 
-function createWindow() {
+async function createWindow() {
+  const address = runtime.server.address();
+  const host = address.address === '::' || address.address === '0.0.0.0' ? '127.0.0.1' : address.address;
+  const origin = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`;
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 720,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#18181b', // matches bg-zinc-900
-      symbolColor: '#74b1be'
-    },
-    webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false
-    }
+    width: 1280, height: 720,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
-
-  // Give the server time to start up
-  setTimeout(() => {
-     mainWindow.loadURL('http://localhost:8080');
-  }, 1500);
-
-  mainWindow.on('closed', function () {
-    mainWindow = null;
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).origin !== origin) event.preventDefault();
   });
+  mainWindow.on('closed', () => { mainWindow = null; });
+  // startOperatorServer resolves only when the socket is listening.
+  await mainWindow.loadURL(origin);
 }
 
-app.whenReady().then(() => {
-  createWindow();
-
-  app.on('activate', function () {
-    if (mainWindow === null) createWindow();
-  });
+app.whenReady().then(async () => {
+  runtime = await startOperatorServer();
+  await createWindow();
+  app.on('activate', () => { if (!mainWindow) createWindow(); });
+}).catch(error => {
+  dialog.showErrorBox('Operator could not start', error.message);
+  app.quit();
 });
 
-app.on('window-all-closed', function () {
-  if (process.platform !== 'darwin') app.quit();
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', event => {
+  if (!runtime || quitting) return;
+  event.preventDefault();
+  quitting = true;
+  runtime.close().finally(() => app.quit());
 });

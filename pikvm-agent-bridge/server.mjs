@@ -44,9 +44,14 @@ const optionalBool = (value) => {
   throw new HttpError("Expected a boolean field");
 };
 
-const intish = (value, fallback) => {
-  const n = Number.parseInt(String(value ?? ""), 10);
-  return Number.isFinite(n) ? n : fallback;
+const configInteger = (value, name, fallback, min, max = Number.MAX_SAFE_INTEGER) => {
+  if (value === undefined || value === null || String(value).trim() === "") return fallback;
+  const raw = String(value).trim();
+  const n = /^-?\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    throw new HttpError(`${name} must be an integer between ${min} and ${max}`, 500);
+  }
+  return n;
 };
 
 const stringy = (value, name, max = 256) => {
@@ -54,6 +59,12 @@ const stringy = (value, name, max = 256) => {
   const trimmed = value.trim();
   if (trimmed.length > max) throw new HttpError(`${name} must be <= ${max} characters`);
   return trimmed;
+};
+
+const textArg = (value, max) => {
+  if (typeof value !== "string" || value.length === 0) throw new HttpError("text must be a non-empty string");
+  if (value.length > max) throw new HttpError(`text must be <= ${max} characters`);
+  return value;
 };
 
 const integer = (value, name, min = undefined, max = undefined) => {
@@ -86,8 +97,13 @@ async function readJson(req, limit = 64 * 1024) {
   }
   if (chunks.length === 0) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new HttpError("JSON body must be an object");
+    }
+    return value;
   } catch (error) {
+    if (error instanceof HttpError) throw error;
     throw new HttpError(`Invalid JSON body: ${error.message}`);
   }
 }
@@ -121,7 +137,7 @@ const isPrivateHost = (host) => {
   );
 };
 
-function loadConfig(env = process.env) {
+export function loadConfig(env = process.env) {
   let baseUrl;
   try {
     baseUrl = new URL(env.PIKVM_BASE_URL || "");
@@ -140,12 +156,12 @@ function loadConfig(env = process.env) {
     allowPublicHost: boolish(env.PIKVM_ALLOW_PUBLIC_HOST, false),
     allowPower: boolish(env.PIKVM_ALLOW_POWER, false),
     host: env.BRIDGE_HOST?.trim() || "127.0.0.1",
-    port: intish(env.BRIDGE_PORT, 8787),
+    port: configInteger(env.BRIDGE_PORT, "BRIDGE_PORT", 8787, 1, 65535),
     token: env.BRIDGE_TOKEN?.trim() || randomBytes(24).toString("hex"),
     tokenGenerated: !env.BRIDGE_TOKEN?.trim(),
-    maxTextChars: intish(env.BRIDGE_MAX_TEXT_CHARS, 500),
-    timeoutMs: intish(env.PIKVM_REQUEST_TIMEOUT_MS, 15000),
-    maxRpm: intish(env.BRIDGE_RATE_LIMIT_RPM, 60),
+    maxTextChars: configInteger(env.BRIDGE_MAX_TEXT_CHARS, "BRIDGE_MAX_TEXT_CHARS", 500, 1),
+    timeoutMs: configInteger(env.PIKVM_REQUEST_TIMEOUT_MS, "PIKVM_REQUEST_TIMEOUT_MS", 15000, 1, 2147483647),
+    maxRpm: configInteger(env.BRIDGE_RATE_LIMIT_RPM, "BRIDGE_RATE_LIMIT_RPM", 60, 0),
   };
 
   if (!cfg.username) throw new HttpError("PIKVM_USERNAME is required", 500);
@@ -335,7 +351,7 @@ export function createServer(cfg = loadConfig()) {
       // Extract the token the same way bridgeAuthOk does so we can key the limiter.
       const _auth = String(req.headers.authorization || "");
       const _token = _auth.startsWith("Bearer ") ? _auth.slice(7).trim() : String(req.headers["x-bridge-token"] || "").trim();
-      if (_token) {
+      if (_token && cfg.maxRpm !== 0) {
         const rl = limiter.check(_token);
         res.setHeader("X-RateLimit-Limit", cfg.maxRpm);
         res.setHeader("X-RateLimit-Remaining", rl.remaining);
@@ -443,7 +459,7 @@ export function createServer(cfg = loadConfig()) {
 
       if (url.pathname === "/type" && req.method === "POST") {
         const body = await readJson(req, cfg.maxTextChars * 4 + 8192);
-        const text = stringy(body.text, "text", cfg.maxTextChars);
+        const text = textArg(body.text, cfg.maxTextChars);
         const delay = body.delay === undefined ? undefined : Number(body.delay);
         if (delay !== undefined && (!Number.isFinite(delay) || delay < 0 || delay > 5)) throw new HttpError("delay must be between 0 and 5 seconds");
         const response = await jsonPiKvm(cfg, "POST", "/api/hid/print", {
@@ -464,17 +480,36 @@ export function createServer(cfg = loadConfig()) {
         const body = await readJson(req, 16 * 1024);
         const keys = keysArg(body.keys);
         
+        const attemptedKeys = [];
+        let pressError;
+        let releaseError;
         try {
-            for (const key of keys) {
-                await jsonPiKvm(cfg, "POST", "/api/hid/events/send_key", { query: { key, state: true, finish: false } });
+          for (const key of keys) {
+            // A timed-out request may already have reached the device.
+            attemptedKeys.push(key);
+            await jsonPiKvm(cfg, "POST", "/api/hid/events/send_key", { query: { key, state: true, finish: false } });
+          }
+        } catch (error) {
+          pressError = error;
+        } finally {
+          for (let i = attemptedKeys.length - 1; i >= 0; i--) {
+            try {
+              await jsonPiKvm(cfg, "POST", "/api/hid/events/send_key", { query: { key: attemptedKeys[i], state: false, finish: i === 0 } });
+            } catch (error) {
+              releaseError ??= error;
             }
-            for (let i = keys.length - 1; i >= 0; i--) {
-                await jsonPiKvm(cfg, "POST", "/api/hid/events/send_key", { query: { key: keys[i], state: false, finish: i === 0 } });
+          }
+          if (releaseError) {
+            try {
+              await jsonPiKvm(cfg, "POST", "/api/hid/reset");
+            } catch {
+              const originalError = pressError || releaseError;
+              originalError.details = { ...originalError.details, hid_cleanup_failed: true };
             }
-            json(res, 200, { ok: true, keys, result: { message: "Shortcut emulated successfully" } });
-        } catch(e) {
-            throw e;
+          }
         }
+        if (pressError || releaseError) throw pressError || releaseError;
+        json(res, 200, { ok: true, keys, result: { message: "Shortcut emulated successfully" } });
         return;
       }
 
@@ -631,7 +666,6 @@ function start() {
   const cfg = loadConfig();
   const server = createServer(cfg);
   server.listen(cfg.port, cfg.host, () => {
-    const tokenPreview = cfg.token.slice(0, 8) + "...";
     logger.info(
       {
         version: BRIDGE_VERSION,
@@ -640,13 +674,12 @@ function start() {
         upstream: cfg.baseUrl.toString(),
         allowPower: cfg.allowPower,
         tokenGenerated: cfg.tokenGenerated,
-        tokenPreview,
       },
       `pikvm-agent-bridge v${BRIDGE_VERSION} listening on http://${cfg.host}:${cfg.port}`
     );
     if (cfg.tokenGenerated) {
       logger.warn(
-        { tokenPreview },
+        {},
         "BRIDGE_TOKEN was not set — ephemeral token generated. Set BRIDGE_TOKEN in .env for a persistent token."
       );
     }

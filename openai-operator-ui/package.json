@@ -6,16 +6,22 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "electron:start": "electron ."
+    "electron:start": "electron .",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "electron": "^41.2.0",
-    "electron-builder": "^26.8.1",
     "express": "^4.19.2",
-    "jimp": "^0.22.12",
-    "multer": "^1.4.5-lts.1",
+    "jimp": "^1.6.1",
     "openai": "^4.33.0"
+  },
+  "devDependencies": {
+    "electron": "^41.2.0"
+  },
+  "overrides": {
+    "qs": "^6.16.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

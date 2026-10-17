@@ -21,7 +21,7 @@ Before using this bridge:
 
 ## Start
 
-PowerShell example:
+Use Node.js 22 or newer. PowerShell example:
 
 ```powershell
 $env:PIKVM_BASE_URL = "https://pikvm.your-private-domain-or-ts.net"
@@ -30,6 +30,8 @@ $env:PIKVM_PASSWORD = "replace-me"
 $env:BRIDGE_TOKEN = "replace-with-a-long-random-secret"
 node .\pikvm-agent-bridge\server.mjs
 ```
+
+Set `BRIDGE_RATE_LIMIT_RPM=0` to disable rate limiting; bearer authentication remains required. Otherwise the default is 60 authenticated requests per minute. Invalid or negative limits are rejected at startup. Ports must be between 1 and 65535, and text limits and upstream timeouts must be positive integers.
 
 If you enable PiKVM 2FA and still want unattended API access, also set:
 
@@ -42,34 +44,42 @@ $env:PIKVM_TOTP_SECRET = "BASE32SECRET"
 Health:
 
 ```powershell
-curl.exe http://127.0.0.1:8787/health
+Invoke-RestMethod -Uri 'http://127.0.0.1:8787/health'
 ```
 
 Type text:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8787/type ^
-  -H "Authorization: Bearer replace-with-a-long-random-secret" ^
-  -H "Content-Type: application/json" ^
-  --data "{\"text\":\"hello from the bridge\"}"
+$headers = @{ Authorization = "Bearer $env:BRIDGE_TOKEN" }
+$body = @{ text = "hello from the bridge`n" } | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8787/type' -Headers $headers -ContentType 'application/json' -Body $body
 ```
+
+Text is sent exactly as supplied, including indentation, trailing spaces, and newlines. A newline can submit a terminal command, so include one only when intended. Empty strings are rejected; whitespace-only strings are supported. `BRIDGE_MAX_TEXT_CHARS` applies to the original, untrimmed string.
 
 OCR:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8787/ocr ^
-  -H "Authorization: Bearer replace-with-a-long-random-secret" ^
-  -H "Content-Type: application/json" ^
-  --data "{\"langs\":[\"eng\"],\"left\":0,\"top\":0,\"right\":1000,\"bottom\":150}"
+$body = @{ langs = @('eng'); left = 0; top = 0; right = 1000; bottom = 150 } | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8787/ocr' -Headers $headers -ContentType 'application/json' -Body $body
 ```
 
 Snapshot:
 
 ```powershell
-curl.exe http://127.0.0.1:8787/snapshot ^
-  -H "Authorization: Bearer replace-with-a-long-random-secret" ^
-  --output snapshot.jpg
+Invoke-WebRequest -Uri 'http://127.0.0.1:8787/snapshot' -Headers $headers -OutFile 'snapshot.jpg'
 ```
+
+Shortcuts release every attempted key in reverse order even when an upstream request fails. If a release fails, the bridge also attempts an HID reset. A response containing `details.hid_cleanup_failed=true` means that reset failed too; verify the device state before continuing.
+
+## Tests
+
+```powershell
+cd pikvm-agent-bridge
+npm test
+```
+
+The suite uses local mock PiKVM servers. It does not require hardware or contact an external API, and covers exact text payloads, shortcut cleanup failures, authentication, and disabled rate limiting.
 
 ## Agent handoff
 

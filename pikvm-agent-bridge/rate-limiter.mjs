@@ -22,6 +22,12 @@ const MAX_KEYS = 1024; // maximum number of distinct tokens tracked simultaneous
  * @param {string} options.secret     - HMAC secret used to hash token keys (avoids storing raw tokens).
  */
 export function createRateLimiter({ maxRequests = 60, windowMs = 60_000, secret = "ratelimit" } = {}) {
+  if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) {
+    throw new RangeError("maxRequests must be a non-negative integer (0 disables rate limiting)");
+  }
+  if (!Number.isSafeInteger(windowMs) || windowMs <= 0) {
+    throw new RangeError("windowMs must be a positive integer");
+  }
   /** @type {Map<string, number[]>} */
   const store = new Map();
 
@@ -40,6 +46,7 @@ export function createRateLimiter({ maxRequests = 60, windowMs = 60_000, secret 
    * @returns {{ allowed: boolean, remaining: number, retryAfterSeconds: number }}
    */
   function check(token) {
+    if (maxRequests === 0) return { allowed: true, remaining: 0, retryAfterSeconds: 0 };
     const now = Date.now();
     const key = hashKey(token);
 
