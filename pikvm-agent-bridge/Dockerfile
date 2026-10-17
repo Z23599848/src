@@ -1,15 +1,12 @@
-# ---- production stage: minimal runtime ----
-FROM node:20-slim AS production
+FROM node:22-slim AS base
 WORKDIR /app
-COPY package.json ./
-RUN npm install --omit=dev 2>/dev/null || true
-COPY . .
-# No secrets in image; config comes from env_file at runtime.
-# The bridge listens on BRIDGE_PORT (default 8787).
+COPY package.json server.mjs logger.mjs rate-limiter.mjs openapi.json ./
+USER node
 EXPOSE 8787
 CMD ["node", "server.mjs"]
 
-# ---- test stage: run node --test ----
-FROM production AS test
-RUN npm install --no-save node:test 2>/dev/null || true
+FROM base AS test
+COPY test/ ./test/
 CMD ["node", "--test", "test/server.test.mjs"]
+
+FROM base AS production

@@ -77,6 +77,11 @@ function snapshotAsDataUrl() {
 // ---------------------------------------------------------------------------
 // Tool implementations
 // ---------------------------------------------------------------------------
+function mouseInteger(value, name) {
+  if (!Number.isInteger(value)) throw new TypeError(`${name} must be an integer`);
+  return value;
+}
+
 const tools = {
   async pikvm_get_state() {
     const s = await bridge("GET", "/state");
@@ -142,9 +147,12 @@ const tools = {
   },
 
   async pikvm_mouse_move({ x, y, relative = false }) {
+    mouseInteger(x, "x");
+    mouseInteger(y, "y");
+    if (typeof relative !== "boolean") throw new TypeError("relative must be a boolean");
     const path = relative ? "/mouse/relative" : "/mouse/move";
     const r = await bridge("POST", path, {
-      body: relative ? { dx: x, dy: y } : { x, y },
+      body: relative ? { delta_x: x, delta_y: y } : { to_x: x, to_y: y },
     });
     return { content: [{ type: "text", text: `Mouse moved to ${x},${y} (relative=${relative}).` }] };
   },
@@ -154,8 +162,9 @@ const tools = {
     return { content: [{ type: "text", text: `Mouse ${button} state=${state}.` }] };
   },
 
-  async pikvm_mouse_wheel({ delta = 0 }) {
-    const r = await bridge("POST", "/mouse/wheel", { body: { delta } });
+  async pikvm_mouse_wheel({ delta }) {
+    mouseInteger(delta, "delta");
+    const r = await bridge("POST", "/mouse/wheel", { body: { delta_x: 0, delta_y: delta } });
     return { content: [{ type: "text", text: `Wheel delta=${delta}.` }] };
   },
 
@@ -225,9 +234,9 @@ const TOOL_DEFS = [
   { name: "pikvm_type_text", description: "Type text into the target machine as if at a keyboard.", inputSchema: { type: "object", properties: { text: { type: "string" }, delay: { type: "number", description: "per-char delay seconds 0-5" }, slow: { type: "boolean" }, limit: { type: "integer" } }, required: ["text"] } },
   { name: "pikvm_send_key", description: "Press/release a single key (e.g. 'enter', 'f2', 'ctrl').", inputSchema: { type: "object", properties: { key: { type: "string" }, state: { type: "boolean", description: "true=down, false=up" }, finish: { type: "boolean" } }, required: ["key"] } },
   { name: "pikvm_send_shortcut", description: "Send a key combination, e.g. ['ctrl','alt','del'].", inputSchema: { type: "object", properties: { keys: { type: "array", items: { type: "string" } } }, required: ["keys"] } },
-  { name: "pikvm_mouse_move", description: "Move mouse to absolute (x,y) or relative (dx,dy) coordinates.", inputSchema: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, relative: { type: "boolean" } }, required: ["x", "y"] } },
+  { name: "pikvm_mouse_move", description: "Move mouse using native signed PiKVM HID absolute coordinates (-32768 to 32767 on each axis; 0,0 is screen center), or relative pixel deltas when relative=true. Absolute values are not screen pixels or a 0-1000 grid.", inputSchema: { type: "object", properties: { x: { type: "integer", description: "Absolute native HID X (-32768 to 32767), or horizontal pixel delta when relative=true." }, y: { type: "integer", description: "Absolute native HID Y (-32768 to 32767), or vertical pixel delta when relative=true." }, relative: { type: "boolean", default: false, description: "false: native absolute HID coordinates; true: relative pixel movement." } }, required: ["x", "y"] } },
   { name: "pikvm_mouse_click", description: "Press/release a mouse button (left/right/middle).", inputSchema: { type: "object", properties: { button: { type: "string", default: "left" }, state: { type: "boolean" } }, required: ["button"] } },
-  { name: "pikvm_mouse_wheel", description: "Scroll the mouse wheel by delta notches.", inputSchema: { type: "object", properties: { delta: { type: "number" } }, required: ["delta"] } },
+  { name: "pikvm_mouse_wheel", description: "Scroll the vertical mouse wheel by an integer number of PiKVM wheel steps; horizontal scrolling is zero.", inputSchema: { type: "object", properties: { delta: { type: "integer", description: "Signed vertical wheel steps, passed unchanged to PiKVM delta_y; delta_x is zero." } }, required: ["delta"] } },
   { name: "pikvm_hid_reset", description: "Reset the emulated HID (keyboard/mouse) state.", inputSchema: { type: "object", properties: {} } },
   { name: "pikvm_power_action", description: "Issue a power action (on/off/reset). Requires bridge PIKVM_ALLOW_POWER=true.", inputSchema: { type: "object", properties: { action: { type: "string", enum: ["on", "off", "off_hard", "reset", "reset_hard", "power"] } }, required: ["action"] } },
   { name: "pikvm_supervisor_assess_machine", description: "Higher-level: assess machine reachability + power + a live snapshot, with a recommended next step.", inputSchema: { type: "object", properties: {} } },
@@ -255,14 +264,19 @@ async function handleRequest(req) {
     return { id, result: { tools: TOOL_DEFS } };
   }
   if (method === "tools/call") {
+    if (!params || typeof params !== "object" || Array.isArray(params)) {
+      return { id, error: { code: -32602, message: "tools/call params must be an object" } };
+    }
     const { name, arguments: args } = params;
-    if (!name) process.stderr.write(`[debug] tools/call params=${JSON.stringify(params)}\n`);
     const fn = tools[name];
     if (!fn) {
       return { id, error: { code: -32601, message: `Unknown tool: ${name}` } };
     }
     try {
-      const result = await fn(args || {});
+      if (args !== undefined && (!args || typeof args !== "object" || Array.isArray(args))) {
+        throw new TypeError("Tool arguments must be an object");
+      }
+      const result = await fn(args ?? {});
       return { id, result: { content: result.content, isError: false } };
     } catch (e) {
       return { id, result: { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true } };

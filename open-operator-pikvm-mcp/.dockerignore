@@ -1,8 +1,9 @@
-node_modules
-npm-debug.log
 .env
-.git
-.gitignore
-test
-*.md
-.DS_Store
+.env.*
+*.env
+*.env.*
+!.env.example
+node_modules/
+.git/
+test/
+*.log

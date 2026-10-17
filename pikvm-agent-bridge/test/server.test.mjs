@@ -10,7 +10,8 @@
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { createServer } from "../server.mjs";
+import { createServer, loadConfig } from "../server.mjs";
+import { createRateLimiter } from "../rate-limiter.mjs";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -140,6 +141,29 @@ function buildCfg(mockPort, overrides = {}) {
   };
 }
 
+async function withRecordedBridge(run, { statusFor = () => 200, ...overrides } = {}) {
+  const calls = [];
+  const upstream = http.createServer(async (incoming, response) => {
+    const url = new URL(incoming.url, "http://localhost");
+    const chunks = [];
+    for await (const chunk of incoming) chunks.push(chunk);
+    const call = { route: url.pathname, query: Object.fromEntries(url.searchParams), body: Buffer.concat(chunks).toString("utf8") };
+    calls.push(call);
+    const status = statusFor(call);
+    response.writeHead(status, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(status < 400 ? OK_JSON : { ok: false, error: "injected upstream failure" }));
+  });
+  const upstreamPort = await listen(upstream);
+  const bridge = createServer(buildCfg(upstreamPort, overrides));
+  const port = await listen(bridge);
+  try {
+    await run({ port, calls });
+  } finally {
+    await closeServer(bridge);
+    await closeServer(upstream);
+  }
+}
+
 // ── suite ─────────────────────────────────────────────────────────────────────
 
 describe("pikvm-agent-bridge", async () => {
@@ -238,6 +262,37 @@ describe("pikvm-agent-bridge", async () => {
     assert.equal(data.ok, true);
   });
 
+  test("POST /type preserves command newlines, indentation, and whitespace-only input", async () => {
+    await withRecordedBridge(async ({ port, calls }) => {
+      for (const text of ["  echo hello\n", "\tprint('π')\n\n", " \n\t"]) {
+        const { status } = await req(port, "/type", { method: "POST", token: TOKEN, body: { text } });
+        assert.equal(status, 200);
+        const sent = calls.at(-1);
+        assert.equal(sent.route, "/api/hid/print");
+        assert.equal(sent.body, text);
+        assert.equal(sent.query.limit, String(text.length));
+      }
+    });
+  });
+
+  test("POST /type validates the original string length and rejects empty or non-string input", async () => {
+    await withRecordedBridge(async ({ port, calls }) => {
+      for (const text of ["", null, 123, " " + "a".repeat(500)]) {
+        const { status } = await req(port, "/type", { method: "POST", token: TOKEN, body: { text } });
+        assert.equal(status, 400);
+      }
+      assert.equal(calls.length, 0, "invalid input must not reach the hardware API");
+    });
+  });
+
+  test("POST routes reject non-object JSON bodies with 400", async () => {
+    for (const body of [[], "invalid", 5, true]) {
+      const { status, data } = await req(bridgePort, "/type", { method: "POST", token: TOKEN, body });
+      assert.equal(status, 400);
+      assert.equal(data.error, "JSON body must be an object");
+    }
+  });
+
   test("POST /shortcut sends key combination", async () => {
     const { status, data } = await req(bridgePort, "/shortcut", {
       method: "POST",
@@ -247,6 +302,57 @@ describe("pikvm-agent-bridge", async () => {
     assert.equal(status, 200);
     assert.equal(data.ok, true);
     assert.deepEqual(data.keys, ["CtrlLeft", "AltLeft", "Delete"]);
+  });
+
+  test("POST /shortcut releases keys in reverse order after success", async () => {
+    await withRecordedBridge(async ({ port, calls }) => {
+      const { status } = await req(port, "/shortcut", { method: "POST", token: TOKEN, body: { keys: ["ControlLeft", "KeyC"] } });
+      assert.equal(status, 200);
+      assert.deepEqual(calls.map(({ query }) => query), [
+        { key: "ControlLeft", state: "true", finish: "false" },
+        { key: "KeyC", state: "true", finish: "false" },
+        { key: "KeyC", state: "false", finish: "false" },
+        { key: "ControlLeft", state: "false", finish: "true" },
+      ]);
+    });
+  });
+
+  test("POST /shortcut releases even an uncertain keydown after an upstream error", async () => {
+    await withRecordedBridge(async ({ port, calls }) => {
+      const { status } = await req(port, "/shortcut", { method: "POST", token: TOKEN, body: { keys: ["ControlLeft", "KeyC", "KeyV"] } });
+      assert.equal(status, 503);
+      assert.deepEqual(calls.map(({ query }) => [query.key, query.state]), [
+        ["ControlLeft", "true"], ["KeyC", "true"], ["KeyC", "false"], ["ControlLeft", "false"],
+      ]);
+    }, { statusFor: ({ query }) => query.key === "KeyC" && query.state === "true" ? 503 : 200 });
+  });
+
+  test("POST /shortcut continues releases and resets HID if a release fails", async () => {
+    await withRecordedBridge(async ({ port, calls }) => {
+      const { status } = await req(port, "/shortcut", { method: "POST", token: TOKEN, body: { keys: ["ControlLeft", "KeyC"] } });
+      assert.equal(status, 502);
+      assert.deepEqual(calls.map(({ route, query }) => [route, query.key, query.state]), [
+        ["/api/hid/events/send_key", "ControlLeft", "true"],
+        ["/api/hid/events/send_key", "KeyC", "true"],
+        ["/api/hid/events/send_key", "KeyC", "false"],
+        ["/api/hid/events/send_key", "ControlLeft", "false"],
+        ["/api/hid/reset", undefined, undefined],
+      ]);
+    }, { statusFor: ({ query }) => query.key === "KeyC" && query.state === "false" ? 502 : 200 });
+  });
+
+  test("POST /shortcut preserves the original error and reports failure to reset HID", async () => {
+    await withRecordedBridge(async ({ port, calls }) => {
+      const { status, data } = await req(port, "/shortcut", { method: "POST", token: TOKEN, body: { keys: ["ControlLeft", "KeyC"] } });
+      assert.equal(status, 503, "the initial keydown failure must remain the reported error");
+      assert.equal(data.details.hid_cleanup_failed, true);
+      assert.equal(calls.at(-1).route, "/api/hid/reset");
+      assert.ok(calls.some(({ query }) => query.key === "ControlLeft" && query.state === "false"));
+    }, { statusFor: ({ route, query }) => {
+      if (query.key === "KeyC" && query.state === "true") return 503;
+      if (query.key === "KeyC" && query.state === "false") return 502;
+      return route === "/api/hid/reset" ? 500 : 200;
+    } });
   });
 
   test("POST /key sends a single key event", async () => {
@@ -421,4 +527,48 @@ describe("pikvm-agent-bridge", async () => {
     assert.ok(headers.get("x-ratelimit-limit"),     "X-RateLimit-Limit header missing");
     assert.ok(headers.get("x-ratelimit-remaining") !== null, "X-RateLimit-Remaining header missing");
   });
+
+  test("maxRpm=0 disables rate limiting while keeping authentication required", async () => {
+    await withRecordedBridge(async ({ port }) => {
+      const unauthenticated = await req(port, "/");
+      assert.equal(unauthenticated.status, 401);
+      for (let i = 0; i < 8; i++) {
+        const { status, headers } = await req(port, "/", { token: TOKEN });
+        assert.equal(status, 200);
+        assert.equal(headers.get("retry-after"), null);
+        assert.equal(headers.get("x-ratelimit-limit"), null);
+      }
+    }, { maxRpm: 0 });
+  });
+});
+
+test("disabled rate limiter accepts requests without retaining token entries", () => {
+  const limiter = createRateLimiter({ maxRequests: 0 });
+  for (let i = 0; i < 8; i++) {
+    assert.deepEqual(limiter.check(`token-${i}`), { allowed: true, remaining: 0, retryAfterSeconds: 0 });
+  }
+  assert.equal(limiter.size(), 0);
+});
+
+test("rate limiter rejects invalid limits and windows", () => {
+  for (const maxRequests of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => createRateLimiter({ maxRequests }), /maxRequests must be a non-negative integer/);
+  }
+  for (const windowMs of [0, -1, 0.5, NaN, Infinity]) {
+    assert.throws(() => createRateLimiter({ windowMs }), /windowMs must be a positive integer/);
+  }
+});
+
+test("configuration accepts zero rate limit and rejects invalid integer settings", () => {
+  const env = { PIKVM_BASE_URL: "http://127.0.0.1", PIKVM_USERNAME: "test", PIKVM_PASSWORD: "testpass", BRIDGE_TOKEN: TOKEN };
+  assert.equal(loadConfig({ ...env, BRIDGE_RATE_LIMIT_RPM: "0" }).maxRpm, 0);
+  assert.equal(loadConfig(env).maxRpm, 60);
+  for (const [name, values] of Object.entries({
+    BRIDGE_RATE_LIMIT_RPM: ["-1", "60junk", "0.5", "NaN", "Infinity"],
+    BRIDGE_PORT: ["0", "-1", "65536", "8787junk"],
+    BRIDGE_MAX_TEXT_CHARS: ["0", "-1", "2.5"],
+    PIKVM_REQUEST_TIMEOUT_MS: ["0", "-1", "2147483648"],
+  })) {
+    for (const value of values) assert.throws(() => loadConfig({ ...env, [name]: value }), new RegExp(name));
+  }
 });

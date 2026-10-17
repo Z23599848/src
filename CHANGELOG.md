@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Reliability and access fixes — 2026-10-17
+- Preserve typed whitespace and release shortcut keys after partial failures; report failed cleanup explicitly.
+- Support disabled bridge rate limiting and validate numeric configuration.
+- Align MCP absolute/relative mouse movement and wheel payloads with the bridge contract, with full-path mock tests.
+- Protect Operator API endpoints with a separate session token, keep task/history content intact and cancel pending tasks before further hardware commands.
+- Remove hardcoded test credentials and token-prefix logging.
+- Restrict Docker host ports to loopback, fix container bridge binding and health checks, isolate PiKVM credentials and add per-component secret exclusions.
+- Add Windows/Linux regression tests, Compose configuration checks and container/Go build checks in GitHub Actions.
+
+The earlier entries below describe the existing project history. Live hardware and paid OpenAI API verification remain separate deployment checks.
+
 ### Added
 - Structured `pino`-based audit logging on the bridge (per-request JSON lines with IP, route, status, duration).
 - Sliding-window rate limiter on the bridge (configurable via `BRIDGE_RATE_LIMIT_RPM`, default 60 RPM).
