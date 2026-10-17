@@ -41,7 +41,7 @@ $env:PIKVM_TOTP_SECRET = "BASE32SECRET"
 
 ## Example calls
 
-Health:
+Readiness (checks PiKVM connectivity and authentication):
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:8787/health'

@@ -31,14 +31,14 @@ Set the PiKVM URL and credentials in `pikvm-agent-bridge/.env`. Set a random `BR
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Start the bridge and check its process health:
+Start the bridge and check its readiness:
 
 ```sh
 docker compose up -d --build bridge
 curl http://127.0.0.1:8787/health
 ```
 
-The health endpoint confirms the bridge process is running; use authenticated state checks to test the actual PiKVM connection. Container services listen on their internal network, while published host ports bind to `127.0.0.1`.
+The health endpoint checks PiKVM connectivity and authentication. It fails when the configured PiKVM is unavailable or rejects its credentials, so Compose waits for a reachable, authenticated PiKVM before starting dependent services. Use the authenticated `/state` endpoint for device details. Container services listen on their internal network, while published host ports bind to `127.0.0.1`.
 
 ### Optional Operator UI
 
