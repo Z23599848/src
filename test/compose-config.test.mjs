@@ -2,12 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative } from 'node:path';
 
-test('Compose keeps host ports local and shares only necessary credentials', () => {
+test('Compose keeps host ports local and shares only necessary credentials', t => {
   const root = fileURLToPath(new URL('../', import.meta.url));
+  // Some Compose versions validate env_file existence even when resolution is
+  // disabled. Use a disposable fixture, never the developer's real env files.
+  const fixture = mkdtempSync(join(tmpdir(), 'src-compose-'));
+  const relativeFixture = relative(tmpdir(), fixture);
+  assert.ok(relativeFixture && !relativeFixture.startsWith('..') && !isAbsolute(relativeFixture));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  copyFileSync(join(root, 'docker-compose.yml'), join(fixture, 'docker-compose.yml'));
+  mkdirSync(join(fixture, 'pikvm-agent-bridge'));
+  writeFileSync(join(fixture, 'pikvm-agent-bridge', '.env'), 'PIKVM_USERNAME=fixture-user\nPIKVM_PASSWORD=fixture-not-real\n');
   const token = 'fake-compose-bridge-token-for-config-validation';
   const output = execFileSync('docker', ['compose', '--profile', '*', 'config', '--no-env-resolution', '--format', 'json'], {
-    cwd: root,
+    cwd: fixture,
     encoding: 'utf8',
     env: { ...process.env, BRIDGE_TOKEN: token, OPERATOR_TOKEN: 'fake-compose-operator-token-for-config-validation', OPENAI_API_KEY: '' },
     timeout: 15000

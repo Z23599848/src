@@ -65,8 +65,11 @@ jobs:
         if: matrix.component == 'openai-operator-ui'
         run: |
           docker run -d --name src-operator-check -e OPERATOR_TOKEN=ci-only-operator-token-not-a-production-secret -e OPERATOR_HOST=0.0.0.0 -p 127.0.0.1:18080:8080 src-check
-          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/
+          curl --fail --max-time 3 --retry 15 --retry-all-errors --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/
           node -e "fetch('http://127.0.0.1:18080/api/session').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"
+      - name: Show packaged Operator logs on failure
+        if: failure() && matrix.component == 'openai-operator-ui'
+        run: docker logs src-operator-check
       - name: Stop packaged Operator
         if: always() && matrix.component == 'openai-operator-ui'
         run: docker rm -f src-operator-check
