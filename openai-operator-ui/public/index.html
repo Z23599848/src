@@ -3,50 +3,141 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenAI PiKVM Operator</title>
+  <title>OpenAI Operator · SRC KVM</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/client.js" defer></script>
 </head>
 <body>
   <div class="app-container">
-    <main class="glass-panel display-container">
+    <main class="display-container">
       <header class="display-header">
-        <h2>PiKVM screen</h2>
-        <span id="connection-status" class="status-badge">Locked</span>
-        <button class="icon-btn text-btn" id="refresh-sync-btn" disabled>Refresh</button>
+        <div class="header-left">
+          <div class="model-selector" title="OpenAI Computer-Using Agent via PiKVM">
+            <span class="model-name">Operator</span>
+            <span class="model-tag">GPT-4o · Keyboard-First</span>
+          </div>
+          <span id="connection-status" class="status-badge">Locked</span>
+        </div>
+        <div class="header-actions">
+          <span class="hid-policy-pill" title="AI prioritizes shortcuts, hotkeys, and keystrokes before mouse">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+              <path d="M6 9h2M10 9h2M14 9h2M18 9h.01M6 13h.01M18 13h.01M8 15h8"></path>
+            </svg>
+            Hotkeys &amp; Keyboard First
+          </span>
+          <button class="icon-btn text-btn" id="refresh-sync-btn" type="button" disabled>
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <polyline points="21 3 21 9 15 9"></polyline>
+            </svg>
+            Refresh
+          </button>
+        </div>
       </header>
-      <div class="video-wrapper">
-        <img id="pikvm-stream" class="pikvm-stream" alt="Connect to view the PiKVM screen">
-        <div id="loader-overlay" class="loader-overlay hidden" aria-live="polite">
-          <div class="spinner" aria-hidden="true"></div>
-          <p id="operator-status-text">Starting task...</p>
+
+      <div class="video-stage">
+        <div class="monitor-frame">
+          <div class="monitor-chrome">
+            <div class="monitor-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="monitor-title">PiKVM Hardware Stream · HDMI-to-CSI + USB HID</div>
+            <div class="monitor-meta">10x10 Grid Overlay</div>
+          </div>
+          <div class="video-wrapper">
+            <div id="stream-placeholder" class="stream-placeholder">
+              <svg class="placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+              <p class="placeholder-title">Target display stream ready</p>
+              <p class="placeholder-sub">Authenticate with your Operator token to view live HDMI capture and supervise hardware HID control.</p>
+            </div>
+            <img id="pikvm-stream" class="pikvm-stream" alt="Connect to view the PiKVM screen">
+            <div id="loader-overlay" class="loader-overlay hidden" aria-live="polite">
+              <div class="spinner" aria-hidden="true"></div>
+              <p id="operator-status-text">Starting task...</p>
+            </div>
+          </div>
         </div>
       </div>
     </main>
-    <aside class="glass-panel chat-container">
+
+    <aside class="chat-container">
       <header class="chat-header">
-        <h1>AI Operator</h1>
-        <button id="lock-btn" class="icon-btn text-btn" disabled>Lock</button>
+        <div class="brand-row">
+          <div class="openai-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M12 3a9 9 0 0 1 7.79 13.5M12 21a9 9 0 0 1-7.79-13.5M8.5 10.5l3.5-2 3.5 2v4l-3.5 2-3.5-2v-4z"></path>
+            </svg>
+          </div>
+          <div>
+            <h1>Operator</h1>
+            <p class="chat-subtitle">Semantic Remote Control</p>
+          </div>
+        </div>
+        <button id="lock-btn" class="icon-btn text-btn" type="button" disabled>
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          Lock
+        </button>
       </header>
+
       <div id="chat-messages" class="chat-messages" aria-live="polite">
-        <div class="message ai-message"><div class="message-content">Connect, then describe a task. Keep the target screen under your supervision.</div></div>
+        <div class="message ai-message">
+          <div class="message-content">Connect, then describe a task. Operator uses keyboard shortcuts, hotkeys, and keystrokes first, falling back to mouse clicks only when needed.</div>
+        </div>
       </div>
-      <form id="chat-form" class="chat-input-wrapper">
-        <label class="visually-hidden" for="chat-input">Task instructions</label>
-        <input id="chat-input" class="chat-input" placeholder="Type instructions..." autocomplete="off" maxlength="20000" disabled>
-        <button id="send-btn" class="send-btn" disabled>Send</button>
-      </form>
-      <div class="stop-wrapper"><button id="stop-btn" class="stop-btn" disabled>Stop task</button></div>
+
+      <div class="quick-prompts" id="quick-prompts">
+        <button type="button" class="prompt-chip" data-prompt="Use keyboard shortcuts to open a terminal and check system uptime and disk usage.">Check uptime &amp; disk via hotkey</button>
+        <button type="button" class="prompt-chip" data-prompt="Navigate the current screen using Tab, Enter, and arrow keys to inspect system settings.">Navigate UI with keyboard</button>
+        <button type="button" class="prompt-chip" data-prompt="Use Ctrl+Shift+Esc or system shortcuts to inspect running processes.">Inspect running processes</button>
+      </div>
+
+      <div class="composer-area">
+        <form id="chat-form" class="chat-input-wrapper">
+          <label class="visually-hidden" for="chat-input">Task instructions</label>
+          <input id="chat-input" class="chat-input" placeholder="Message Operator..." autocomplete="off" maxlength="20000" disabled>
+          <div class="composer-actions">
+            <button id="stop-btn" class="stop-btn" type="button" title="Stop task" aria-label="Stop task" disabled>
+              <span class="stop-square" aria-hidden="true"></span>
+              <span class="stop-label">Stop</span>
+            </button>
+            <button id="send-btn" class="send-btn" type="submit" title="Send instructions" aria-label="Send instructions" disabled>
+              <svg class="send-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="19" x2="12" y2="5"></line>
+                <polyline points="5 12 12 5 19 12"></polyline>
+              </svg>
+            </button>
+          </div>
+        </form>
+        <p class="composer-footnote">Operator prioritizes keyboard shortcuts &amp; keystrokes. Supervise the target screen at all times.</p>
+      </div>
     </aside>
   </div>
+
   <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title">
-    <form id="auth-form" class="glass-panel auth-card">
+    <form id="auth-form" class="auth-card">
+      <div class="auth-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <circle cx="12" cy="12" r="9"></circle>
+          <path d="M8.5 10.5l3.5-2 3.5 2v4l-3.5 2-3.5-2v-4z"></path>
+        </svg>
+      </div>
       <h1 id="auth-title">Connect to Operator</h1>
-      <p>Enter the Operator token configured on this server.</p>
-      <label for="operator-token">Operator token</label>
-      <input id="operator-token" class="chat-input" type="password" autocomplete="off" required>
-      <button id="connect-btn" class="send-btn">Connect</button>
-      <p id="auth-error" role="alert"></p>
+      <p>Enter the Operator token configured on this server to unlock live PiKVM supervision.</p>
+      <div class="auth-field">
+        <label for="operator-token">Operator token</label>
+        <input id="operator-token" class="chat-input auth-input" type="password" placeholder="Enter 32+ character operator token..." autocomplete="off" required>
+      </div>
+      <button id="connect-btn" class="auth-submit-btn" type="submit">Continue</button>
+      <p id="auth-error" class="auth-error" role="alert"></p>
     </form>
   </section>
 </body>

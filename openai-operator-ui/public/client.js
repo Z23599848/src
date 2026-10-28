@@ -5,12 +5,15 @@ const sendBtn = byId('send-btn');
 const stopBtn = byId('stop-btn');
 const lockBtn = byId('lock-btn');
 const streamImg = byId('pikvm-stream');
+const streamPlaceholder = byId('stream-placeholder');
 const refreshBtn = byId('refresh-sync-btn');
 const loader = byId('loader-overlay');
 const statusText = byId('operator-status-text');
 const authPanel = byId('auth-panel');
 const authError = byId('auth-error');
 const tokenInput = byId('operator-token');
+const connectionBadge = byId('connection-status');
+const quickPrompts = byId('quick-prompts');
 const tokenStorage = 'operatorToken';
 const sessionStorageKey = 'operatorSessionId';
 let operatorToken = window.sessionStorage.getItem(tokenStorage) || '';
@@ -36,8 +39,10 @@ function lock() {
   operatorToken = '';
   window.sessionStorage.removeItem(tokenStorage);
   authPanel.classList.remove('hidden');
-  byId('connection-status').textContent = 'Locked';
+  connectionBadge.textContent = 'Locked';
+  connectionBadge.classList.remove('connected');
   streamImg.removeAttribute('src');
+  if (streamPlaceholder) streamPlaceholder.classList.remove('hidden');
   if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
   snapshotUrl = undefined;
   updateControls();
@@ -66,18 +71,27 @@ async function refreshSnapshot() {
     if (!connected) return;
     const nextUrl = URL.createObjectURL(blob);
     streamImg.src = nextUrl;
+    if (streamPlaceholder) streamPlaceholder.classList.add('hidden');
     if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
     snapshotUrl = nextUrl;
-    byId('connection-status').textContent = 'Connected to PiKVM';
+    connectionBadge.textContent = 'Connected to PiKVM';
+    connectionBadge.classList.add('connected');
   } catch (error) {
-    byId('connection-status').textContent = connected ? 'Screen unavailable' : 'Locked';
+    connectionBadge.textContent = connected ? 'Screen unavailable' : 'Locked';
+    connectionBadge.classList.remove('connected');
     statusText.textContent = error.message;
   } finally { snapshotPending = false; }
 }
 
 function addMessage(role, text) {
   const wrapper = document.createElement('div');
-  wrapper.className = `message ${role === 'user' ? 'user-message' : role === 'error' ? 'error-message' : 'ai-message'}`;
+  const classMap = {
+    user: 'user-message',
+    error: 'error-message',
+    trace: 'trace-message',
+    ai: 'ai-message',
+  };
+  wrapper.className = `message ${classMap[role] || 'ai-message'}`;
   const content = document.createElement('div');
   content.className = 'message-content';
   content.textContent = text;
@@ -148,8 +162,12 @@ byId('chat-form').addEventListener('submit', async event => {
       for (const part of parts) {
         if (!part.startsWith('data: ')) continue;
         const event = JSON.parse(part.slice(6));
-        if (event.type === 'status') statusText.textContent = event.data;
-        else if (event.type === 'done') {
+        if (event.type === 'status') {
+          statusText.textContent = event.data;
+          if (typeof event.data === 'string' && (event.data.startsWith('Executing:') || event.data.startsWith('Result:'))) {
+            addMessage('trace', event.data);
+          }
+        } else if (event.type === 'done') {
           addMessage('ai', event.data);
           messageHistory.push({ role: 'assistant', content: event.data });
         } else if (event.type === 'error') addMessage('error', event.data);
@@ -163,6 +181,15 @@ byId('chat-form').addEventListener('submit', async event => {
     chatInput.focus();
   }
 });
+
+if (quickPrompts) {
+  quickPrompts.addEventListener('click', event => {
+    const chip = event.target.closest('.prompt-chip');
+    if (!chip || !connected || running) return;
+    chatInput.value = chip.getAttribute('data-prompt') || '';
+    chatInput.focus();
+  });
+}
 
 stopBtn.addEventListener('click', stopTask);
 lockBtn.addEventListener('click', lock);
