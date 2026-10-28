@@ -78,7 +78,57 @@ function snapshotAsDataUrl() {
 // Tool implementations
 // ---------------------------------------------------------------------------
 function mouseInteger(value, name) {
-  if (!Number.isInteger(value)) throw new TypeError(`${name} must be an integer`);
+  if (!Number.isInteger(value)) throw new TypeError(`${name} must be an integer`); return value; }
+function mapPiKvmKey(value) {
+  const key = String(value || "").trim();
+  const lower = key.toLowerCase();
+  if (["ctrl", "control", "leftctrl"].includes(lower)) return "ControlLeft";
+  if (["rctrl", "rightctrl"].includes(lower)) return "ControlRight";
+  if (["shift", "leftshift"].includes(lower)) return "ShiftLeft";
+  if (["rshift", "rightshift"].includes(lower)) return "ShiftRight";
+  if (["alt", "leftalt", "option", "leftoption"].includes(lower)) return "AltLeft";
+  if (["ralt", "rightalt", "altgr", "rightoption"].includes(lower)) return "AltRight";
+  if (["win", "super", "cmd", "command", "leftmeta", "meta"].includes(lower)) return "MetaLeft";
+  if (["rwin", "rcmd", "rightmeta"].includes(lower)) return "MetaRight";
+  if (["enter", "return"].includes(lower)) return "Enter";
+  if (["esc", "escape"].includes(lower)) return "Escape";
+  if (["backspace", "bsp", "back"].includes(lower)) return "Backspace";
+  if (["del", "delete"].includes(lower)) return "Delete";
+  if (["ins", "insert"].includes(lower)) return "Insert";
+  if (["tab"].includes(lower)) return "Tab";
+  if (["space", "spacebar"].includes(lower)) return "Space";
+  if (["home"].includes(lower)) return "Home";
+  if (["end"].includes(lower)) return "End";
+  if (["pgup", "pageup"].includes(lower)) return "PageUp";
+  if (["pgdn", "pgdown", "pagedown"].includes(lower)) return "PageDown";
+  if (["up", "arrowup"].includes(lower)) return "ArrowUp";
+  if (["down", "arrowdown"].includes(lower)) return "ArrowDown";
+  if (["left", "arrowleft"].includes(lower)) return "ArrowLeft";
+  if (["right", "arrowright"].includes(lower)) return "ArrowRight";
+  if (["capslock", "caps"].includes(lower)) return "CapsLock";
+  if (["printscreen", "prtsc", "sysrq"].includes(lower)) return "PrintScreen";
+  if (["scrolllock"].includes(lower)) return "ScrollLock";
+  if (["pause", "break"].includes(lower)) return "Pause";
+  if (["numlock"].includes(lower)) return "NumLock";
+  if (["contextmenu", "menu", "apps"].includes(lower)) return "ContextMenu";
+  if (["-", "minus", "hyphen"].includes(lower)) return "Minus";
+  if (["=", "equal", "equals", "plus"].includes(lower)) return "Equal";
+  if (["[", "bracketleft", "lbracket"].includes(lower)) return "BracketLeft";
+  if (["]", "bracketright", "rbracket"].includes(lower)) return "BracketRight";
+  if (["\\", "backslash"].includes(lower)) return "Backslash";
+  if ([";", "semicolon"].includes(lower)) return "Semicolon";
+  if (["'", "quote", "apostrophe"].includes(lower)) return "Quote";
+  if (["`", "backquote", "grave", "tilde"].includes(lower)) return "Backquote";
+  if ([",", "comma"].includes(lower)) return "Comma";
+  if ([".", "period", "dot"].includes(lower)) return "Period";
+  if (["/", "slash", "forwardslash"].includes(lower)) return "Slash";
+  const fMatch = lower.match(/^f(\d+)$/);
+  if (fMatch) return `F${fMatch[1]}`;
+  if (lower.length === 1 && /[a-z]/.test(lower)) return "Key" + lower.toUpperCase();
+  if (lower.length === 1 && /[0-9]/.test(lower)) return "Digit" + lower;
+  return key;
+}
+function _noop() {
   return value;
 }
 
@@ -136,12 +186,20 @@ const tools = {
   },
 
   async pikvm_send_key({ key, state = true, finish = true }) {
-    const r = await bridge("POST", "/key", { body: { key, state, finish } });
+    if (typeof key !== "string" || !key.trim()) throw new TypeError("key must be a non-empty string");
+    const mappedKey = mapPiKvmKey(key);
+    const r = await bridge("POST", "/key", { body: { key: mappedKey, state, finish } });
     return { content: [{ type: "text", text: `Key ${key} state=${state}.` }] };
   },
 
   async pikvm_send_shortcut({ keys }) {
-    const k = Array.isArray(keys) ? keys : String(keys).split(",");
+    if (!Array.isArray(keys) && typeof keys !== "string") throw new TypeError("keys must be an array or string");
+    const rawKeys = Array.isArray(keys) ? keys : String(keys).split(/[+,]/);
+    const k = rawKeys.map((item) => {
+      if (typeof item !== "string" || !item.trim()) throw new TypeError("each key must be a non-empty string");
+      return mapPiKvmKey(item);
+    });
+    if (!k.length) throw new TypeError("keys must not be empty");
     const r = await bridge("POST", "/shortcut", { body: { keys: k } });
     return { content: [{ type: "text", text: `Shortcut [${k.join("+")}] sent.` }] };
   },
@@ -178,7 +236,8 @@ const tools = {
       throw new Error(`invalid power action: ${action}`);
     }
     try {
-      const r = await bridge("POST", "/power", { body: { action } });
+      const bridgeAction = action === "reset" ? "reset_hard" : action === "power" ? "on" : action;
+      const r = await bridge("POST", "/power", { body: { action: bridgeAction } });
       return { content: [{ type: "text", text: `Power action '${action}' issued.` }] };
     } catch (e) {
       if (e.code === 403) {
@@ -198,7 +257,7 @@ const tools = {
       power_leds: state.atx?.leds ?? null,
       meta: state.info?.meta ?? null,
       recommendation: state.streamer?.online
-        ? "Machine is reachable. Capture a snapshot + OCR to read the current screen before acting."
+        ? "Machine is reachable. Capture a snapshot + OCR to read the current screen before acting. KEYBOARD-FIRST POLICY: Always use keyboard shortcuts (pikvm_send_shortcut), keystrokes (pikvm_send_key: Tab, Enter, Escape, Space, Arrow keys, F-keys), and typing (pikvm_type_text) as much as possible; only use mouse tools when an action cannot be done via keyboard."
         : "Machine appears offline. Check power state; use pikvm_power_action only if bridge allows it.",
     };
     const content = [{ type: "text", text: JSON.stringify(assessment, null, 2) }];
@@ -218,7 +277,7 @@ const tools = {
       status: dry_run ? "simulated" : "authorized",
       note: dry_run
         ? "Dry run only — no physical action taken. Set dry_run=false to authorize execution."
-        : "Execution authorized. Agent should now call individual tools (capture, type, click) to fulfil the mission.",
+        : "Execution authorized. Agent should now call individual tools to fulfil the mission. KEYBOARD-FIRST POLICY: Prioritize pikvm_send_shortcut, pikvm_send_key, and pikvm_type_text as much as possible; only use mouse tools (pikvm_mouse_move, pikvm_mouse_click, pikvm_mouse_wheel) as a fallback when keyboard navigation cannot accomplish the step.",
     };
     return { content: [{ type: "text", text: JSON.stringify(log, null, 2) }] };
   },
@@ -231,12 +290,12 @@ const TOOL_DEFS = [
   { name: "pikvm_get_state", description: "Get PiKVM machine state: power LEDs, HID connection, streamer online, hardware/meta info.", inputSchema: { type: "object", properties: {} } },
   { name: "pikvm_capture_snapshot", description: "Capture the current screen as an image the agent can see.", inputSchema: { type: "object", properties: {} } },
   { name: "pikvm_ocr_screen", description: "Run OCR on the current screen and return extracted text.", inputSchema: { type: "object", properties: { langs: { type: "array", items: { type: "string" }, description: "OCR languages, e.g. ['eng']" }, left: { type: "integer" }, top: { type: "integer" }, right: { type: "integer" }, bottom: { type: "integer" } } } },
-  { name: "pikvm_type_text", description: "Type text into the target machine as if at a keyboard.", inputSchema: { type: "object", properties: { text: { type: "string" }, delay: { type: "number", description: "per-char delay seconds 0-5" }, slow: { type: "boolean" }, limit: { type: "integer" } }, required: ["text"] } },
-  { name: "pikvm_send_key", description: "Press/release a single key (e.g. 'enter', 'f2', 'ctrl').", inputSchema: { type: "object", properties: { key: { type: "string" }, state: { type: "boolean", description: "true=down, false=up" }, finish: { type: "boolean" } }, required: ["key"] } },
-  { name: "pikvm_send_shortcut", description: "Send a key combination, e.g. ['ctrl','alt','del'].", inputSchema: { type: "object", properties: { keys: { type: "array", items: { type: "string" } } }, required: ["keys"] } },
-  { name: "pikvm_mouse_move", description: "Move mouse using native signed PiKVM HID absolute coordinates (-32768 to 32767 on each axis; 0,0 is screen center), or relative pixel deltas when relative=true. Absolute values are not screen pixels or a 0-1000 grid.", inputSchema: { type: "object", properties: { x: { type: "integer", description: "Absolute native HID X (-32768 to 32767), or horizontal pixel delta when relative=true." }, y: { type: "integer", description: "Absolute native HID Y (-32768 to 32767), or vertical pixel delta when relative=true." }, relative: { type: "boolean", default: false, description: "false: native absolute HID coordinates; true: relative pixel movement." } }, required: ["x", "y"] } },
-  { name: "pikvm_mouse_click", description: "Press/release a mouse button (left/right/middle).", inputSchema: { type: "object", properties: { button: { type: "string", default: "left" }, state: { type: "boolean" } }, required: ["button"] } },
-  { name: "pikvm_mouse_wheel", description: "Scroll the vertical mouse wheel by an integer number of PiKVM wheel steps; horizontal scrolling is zero.", inputSchema: { type: "object", properties: { delta: { type: "integer", description: "Signed vertical wheel steps, passed unchanged to PiKVM delta_y; delta_x is zero." } }, required: ["delta"] } },
+  { name: "pikvm_type_text", description: "PRIMARY / PREFERRED: Type text into the target machine as if at a hardware keyboard. Focus fields using keyboard shortcuts or Tab before typing whenever possible.", inputSchema: { type: "object", properties: { text: { type: "string" }, delay: { type: "number", description: "per-char delay seconds 0-5" }, slow: { type: "boolean" }, limit: { type: "integer" } }, required: ["text"] } },
+  { name: "pikvm_send_key", description: "PRIMARY / PREFERRED: Press/release a single key (e.g. 'Enter', 'Tab', 'Escape', 'Space', 'ArrowDown', 'F2', 'Backspace'). Always prefer keyboard navigation over mouse clicks whenever possible.", inputSchema: { type: "object", properties: { key: { type: "string" }, state: { type: "boolean", description: "true=down, false=up" }, finish: { type: "boolean" } }, required: ["key"] } },
+  { name: "pikvm_send_shortcut", description: "PRIMARY / PREFERRED: Send a keyboard shortcut or hotkey combination, e.g. ['ctrl','c'], ['win','r'], ['alt','tab'], ['ctrl','shift','esc'], or 'ctrl+c'. Always prefer keyboard shortcuts and hotkeys over mouse actions whenever possible.", inputSchema: { type: "object", properties: { keys: { type: "array", items: { type: "string" } } }, required: ["keys"] } },
+  { name: "pikvm_mouse_move", description: "FALLBACK ONLY (use keyboard shortcuts/keystrokes first; only use mouse when keyboard cannot reach the target): Move mouse using native signed PiKVM HID absolute coordinates (-32768 to 32767 on each axis; 0,0 is screen center), or relative pixel deltas when relative=true. Absolute values are not screen pixels or a 0-1000 grid.", inputSchema: { type: "object", properties: { x: { type: "integer", description: "Absolute native HID X (-32768 to 32767), or horizontal pixel delta when relative=true." }, y: { type: "integer", description: "Absolute native HID Y (-32768 to 32767), or vertical pixel delta when relative=true." }, relative: { type: "boolean", default: false, description: "false: native absolute HID coordinates; true: relative pixel movement." } }, required: ["x", "y"] } },
+  { name: "pikvm_mouse_click", description: "FALLBACK ONLY (use keyboard shortcuts, Enter, Space, or Tab navigation first; only click when keyboard cannot trigger the target): Press/release a mouse button (left/right/middle).", inputSchema: { type: "object", properties: { button: { type: "string", default: "left" }, state: { type: "boolean" } }, required: ["button"] } },
+  { name: "pikvm_mouse_wheel", description: "FALLBACK ONLY (prefer PageDown, PageUp, Space, Home, End, or Arrow keys first): Scroll the vertical mouse wheel by an integer number of PiKVM wheel steps; horizontal scrolling is zero.", inputSchema: { type: "object", properties: { delta: { type: "integer", description: "Signed vertical wheel steps, passed unchanged to PiKVM delta_y; delta_x is zero." } }, required: ["delta"] } },
   { name: "pikvm_hid_reset", description: "Reset the emulated HID (keyboard/mouse) state.", inputSchema: { type: "object", properties: {} } },
   { name: "pikvm_power_action", description: "Issue a power action (on/off/reset). Requires bridge PIKVM_ALLOW_POWER=true.", inputSchema: { type: "object", properties: { action: { type: "string", enum: ["on", "off", "off_hard", "reset", "reset_hard", "power"] } }, required: ["action"] } },
   { name: "pikvm_supervisor_assess_machine", description: "Higher-level: assess machine reachability + power + a live snapshot, with a recommended next step.", inputSchema: { type: "object", properties: {} } },

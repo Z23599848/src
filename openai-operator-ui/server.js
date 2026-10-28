@@ -10,7 +10,7 @@ import { SANS_16_WHITE } from 'jimp/fonts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const systemPrompt = "You are an autonomous AI Operator controlling a machine via PiKVM. You CAN and DO see screenshots.\nThe screenshot is overlaid with a red dashed 10x10 Coordinate Grid scaling from 0 to 1000 in both X and Y axis.\n\nCRITICAL DIRECTIVES:\n1. Evaluate the visual screenshot completely.\n2. Formulate a 'thought' about what to do next based on your goal.\n3. Decide on exactly ONE 'nextAction' from the allowed Types. Use the 10x10 dashed Grid to accurately guess coordinates (0 to 1000). \n   - ClickAction: { \"action\": \"click\", \"button\": \"left|right\", \"x\": number, \"y\": number }\n   - TypeAction: { \"action\": \"type\", \"text\": \"string\" }\n   - KeyAction: { \"action\": \"key\", \"key\": \"Enter|Escape|Tab|Backspace|...\" }\n   - ShortcutAction: { \"action\": \"shortcut\", \"keys\": \"ctrl+c\" }\n   - DoneAction: { \"action\": \"done\", \"message\": \"Task complete.\" }\n\nOUTPUT FORMAT (JSON Object):\n{\n  \"thought\": \"I need to click the start menu located at X=10, Y=980\",\n  \"nextAction\": { \"action\": \"click\", \"button\": \"left\", \"x\": 10, \"y\": 980 }\n}";
+export const systemPrompt = "You are an autonomous AI Operator controlling a machine via PiKVM. You CAN and DO see screenshots.\nThe screenshot is overlaid with a red dashed 10x10 Coordinate Grid scaling from 0 to 1000 in both X and Y axis.\n\nCRITICAL DIRECTIVES:\n1. Evaluate the visual screenshot completely.\n2. Formulate a 'thought' about what to do next based on your goal.\n3. KEYBOARD-FIRST / HOTKEY-FIRST POLICY (MANDATORY): Always use keyboard shortcuts (ShortcutAction), keystrokes (KeyAction), and typing (TypeAction) as much as possible. Hardware keyboard HID injection is deterministic and resolution-independent.\n   - Prefer OS and app hotkeys (e.g., 'win', 'win+r', 'alt+tab', 'alt+f4', 'ctrl+shift+esc', 'ctrl+alt+t', 'ctrl+c', 'ctrl+v', 'ctrl+l', 'ctrl+t', 'ctrl+w', 'ctrl+s', 'ctrl+f', 'shift+tab').\n   - Prefer keyboard UI navigation (e.g., 'Tab', 'shift+tab', 'Enter', 'Space', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'F1'-'F12') to focus fields, activate buttons, and navigate menus, terminals, installers, or BIOS.\n   - MOUSE AS LAST RESORT: Only use ClickAction when a target element cannot be reached, focused, or triggered via keyboard shortcuts or keystrokes. When mouse use is unavoidable, use the 10x10 dashed Grid to estimate coordinates (0 to 1000).\n4. Decide on exactly ONE 'nextAction' from the allowed Types:\n   - ShortcutAction (PREFERRED): { \"action\": \"shortcut\", \"keys\": \"ctrl+c\" }\n   - KeyAction (PREFERRED): { \"action\": \"key\", \"key\": \"Enter|Escape|Tab|Space|ArrowDown|F2|...\" }\n   - TypeAction (PREFERRED): { \"action\": \"type\", \"text\": \"string\" }\n   - ClickAction (FALLBACK ONLY when keyboard cannot accomplish the step): { \"action\": \"click\", \"button\": \"left|right\", \"x\": number, \"y\": number }\n   - DoneAction: { \"action\": \"done\", \"message\": \"Task complete.\" }\n\nOUTPUT FORMAT (JSON Object):\n{\n  \"thought\": \"I should use the win+r keyboard shortcut to open the Run dialog directly instead of using the mouse.\",\n  \"nextAction\": { \"action\": \"shortcut\", \"keys\": \"win+r\" }\n}";
 
 function stoppedError() {
   return new DOMException('Execution stopped. No further actions will be started.', 'AbortError');
@@ -55,7 +55,7 @@ function scaleCoordinate(value) {
   return Math.round((numeric / 1000) * 65535) - 32768;
 }
 
-function mapPiKvmKey(value) {
+export function mapPiKvmKey(value) {
   const key = String(value || '').trim();
   const lower = key.toLowerCase();
 
@@ -87,6 +87,18 @@ function mapPiKvmKey(value) {
   if (['scrolllock'].includes(lower)) return 'ScrollLock';
   if (['pause', 'break'].includes(lower)) return 'Pause';
   if (['numlock'].includes(lower)) return 'NumLock';
+  if (['contextmenu', 'menu', 'apps'].includes(lower)) return 'ContextMenu';
+  if (['-', 'minus', 'hyphen'].includes(lower)) return 'Minus';
+  if (['=', 'equal', 'equals', 'plus'].includes(lower)) return 'Equal';
+  if (['[', 'bracketleft', 'lbracket'].includes(lower)) return 'BracketLeft';
+  if ([']', 'bracketright', 'rbracket'].includes(lower)) return 'BracketRight';
+  if (['\\', 'backslash'].includes(lower)) return 'Backslash';
+  if ([';', 'semicolon'].includes(lower)) return 'Semicolon';
+  if (["'", 'quote', 'apostrophe'].includes(lower)) return 'Quote';
+  if (['`', 'backquote', 'grave', 'tilde'].includes(lower)) return 'Backquote';
+  if ([',', 'comma'].includes(lower)) return 'Comma';
+  if (['.', 'period', 'dot'].includes(lower)) return 'Period';
+  if (['/', 'slash', 'forwardslash'].includes(lower)) return 'Slash';
   // F-keys
   const fMatch = lower.match(/^f(\d+)$/);
   if (fMatch) return `F${fMatch[1]}`;
@@ -244,8 +256,8 @@ export function createOperatorApp(options = {}) {
       return `Clicked ${button}.`;
     }
     if (action.action === 'key' || action.action === 'shortcut') {
-      if (action.action === 'shortcut' && typeof action.keys !== 'string') throw new Error('Shortcut needs keys separated by +.');
-      const keys = action.action === 'key' ? [action.key] : action.keys.split('+').map(key => key.trim());
+      if (action.action === 'shortcut' && typeof action.keys !== 'string' && !Array.isArray(action.keys)) throw new Error('Shortcut needs keys separated by +.');
+      const keys = action.action === 'key' ? (typeof action.key === 'string' && action.key.includes('+') && action.key.trim() !== '+' ? action.key.split('+').map(key => key.trim()) : [action.key]) : (Array.isArray(action.keys) ? action.keys.map(key => typeof key === 'string' ? key.trim() : key) : action.keys.split('+').map(key => key.trim()));
       if (!keys.length || keys.some(key => typeof key !== 'string' || !key.trim())) throw new Error('Key action needs a key.');
       if (keys.length > 8) throw new Error('A shortcut supports at most 8 keys.');
       try {
@@ -260,7 +272,8 @@ export function createOperatorApp(options = {}) {
         if (failures.length) throw new Error(`Could not release ${failures.join(', ')}. Check the target controls.`);
       }
       assertActive(task);
-      return action.action === 'key' ? `Sent key ${action.key}.` : `Sent shortcut ${action.keys}.`;
+      const shortcutLabel = Array.isArray(action.keys) ? action.keys.join('+') : action.keys;
+      return action.action === 'key' ? `Sent key ${action.key}.` : `Sent shortcut ${shortcutLabel}.`;
     }
     throw new Error('Unknown action type.');
   }

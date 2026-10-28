@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { Jimp, intToRGBA } from 'jimp';
-import { addCoordinateGridToImage, buildPromptMessages, createOperatorApp, startOperatorServer } from '../server.js';
+import { addCoordinateGridToImage, buildPromptMessages, createOperatorApp, mapPiKvmKey, startOperatorServer, systemPrompt } from '../server.js';
 
 const token = 'test-only-operator-token-never-a-real-secret';
 const env = { OPERATOR_TOKEN: token, PORT: '0', PIKVM_BRIDGE_TOKEN: 'test-bridge-token', OPENAI_API_KEY: 'test-fake-key-no-network' };
@@ -294,4 +294,40 @@ test('speech auth, rate limit, and server failures never trigger another model r
     await response.arrayBuffer();
     assert.equal(attempts - before, 1);
   }
+});
+
+test('systemPrompt enforces keyboard-first / hotkey-first policy and mouse as fallback', () => {
+  assert.match(systemPrompt, /KEYBOARD-FIRST \/ HOTKEY-FIRST POLICY/i);
+  assert.match(systemPrompt, /MOUSE AS LAST RESORT/i);
+  assert.ok(systemPrompt.indexOf('ShortcutAction') < systemPrompt.indexOf('ClickAction'), 'ShortcutAction should precede ClickAction');
+  assert.ok(systemPrompt.indexOf('KeyAction') < systemPrompt.indexOf('ClickAction'), 'KeyAction should precede ClickAction');
+  assert.match(systemPrompt, /"action":\s*"shortcut"/);
+});
+
+test('shortcut array/string inputs, multi-key chords in key action, and extended key mappings work', async t => {
+  assert.equal(mapPiKvmKey('contextmenu'), 'ContextMenu');
+  assert.equal(mapPiKvmKey('-'), 'Minus');
+  assert.equal(mapPiKvmKey('='), 'Equal');
+  assert.equal(mapPiKvmKey('/'), 'Slash');
+  const actions = [
+    { action: 'shortcut', keys: ['ctrl', 'shift', 'esc'] },
+    { action: 'key', key: 'Shift+Tab' },
+  ];
+  let step = 0;
+  const app = await harness(t, { complete: async () => step < actions.length ? modelResult(actions[step++]) : done });
+  const stream = await (await app.json('/api/chat')).text();
+  assert.match(stream, /"type":"done"/);
+  const keyEvents = app.bridgeCalls.filter(call => call.path === '/key').map(call => call.data);
+  assert.deepEqual(keyEvents, [
+    { key: 'ControlLeft', state: true },
+    { key: 'ShiftLeft', state: true },
+    { key: 'Escape', state: true },
+    { key: 'Escape', state: false },
+    { key: 'ShiftLeft', state: false },
+    { key: 'ControlLeft', state: false },
+    { key: 'ShiftLeft', state: true },
+    { key: 'Tab', state: true },
+    { key: 'Tab', state: false },
+    { key: 'ShiftLeft', state: false },
+  ]);
 });

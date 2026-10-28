@@ -9,6 +9,15 @@ Use Node.js 22 or later. Configure the MCP client to launch `node` with the abso
 
 The process communicates through newline-delimited JSON-RPC on stdin/stdout. Its startup message goes to stderr.
 
+## Keyboard-first / hotkey-first policy
+
+Agents should always prioritize keyboard actuation (`pikvm_send_shortcut`, `pikvm_send_key`, `pikvm_type_text`) over mouse actuation (`pikvm_mouse_move`, `pikvm_mouse_click`, `pikvm_mouse_wheel`):
+
+1. **Shortcuts and hotkeys first (`pikvm_send_shortcut`)**: Use OS and application shortcuts (for example `["ctrl", "c"]`, `["win", "r"]`, `["alt", "tab"]`, `["alt", "f4"]`, `["ctrl", "shift", "esc"]`, or `"ctrl+c"`) to launch tools, switch windows, and trigger commands deterministically.
+2. **Keyboard navigation (`pikvm_send_key`)**: Use `Tab`, `Shift+Tab`, `Enter`, `Space`, `Escape`, `ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, and `F1`–`F12` to traverse UI controls, BIOS setup screens, boot menus, and installers without relying on screen coordinates.
+3. **Direct text entry (`pikvm_type_text`)**: Once an input or terminal is focused via keyboard, type text directly.
+4. **Mouse as last resort (`pikvm_mouse_move`, `pikvm_mouse_click`, `pikvm_mouse_wheel`)**: Use mouse tools only when an interface element cannot be focused or triggered via keyboard shortcuts or keystrokes.
+
 ## Mouse units
 
 The MCP tools retain their original argument names. The server translates those names to the bridge contract without changing their units:

@@ -227,3 +227,35 @@ test("invalid RPC stdout rejects pending requests instead of crashing the test r
   assert.equal(client.pending.size, 0);
   proc.emit("close", 0, null);
 });
+
+test("tools/list and keyboard tools enforce keyboard-first policy and normalize key names", { timeout: 15000 }, async (t) => {
+  const { client, upstreamCalls } = await localStack(t);
+  const list = await client.request("tools/list");
+  const byName = Object.fromEntries(list.result.tools.map((tool) => [tool.name, tool]));
+  assert.match(byName.pikvm_send_shortcut.description, /PRIMARY \/ PREFERRED/);
+  assert.match(byName.pikvm_send_key.description, /PRIMARY \/ PREFERRED/);
+  assert.match(byName.pikvm_type_text.description, /PRIMARY \/ PREFERRED/);
+  assert.match(byName.pikvm_mouse_move.description, /FALLBACK ONLY/);
+  assert.match(byName.pikvm_mouse_click.description, /FALLBACK ONLY/);
+  assert.match(byName.pikvm_mouse_wheel.description, /FALLBACK ONLY/);
+
+  const keyRes = await client.request("tools/call", { name: "pikvm_send_key", arguments: { key: "enter" } });
+  assert.equal(keyRes.result.isError, false);
+  assert.deepEqual(upstreamCalls.at(-1), {
+    method: "POST",
+    path: "/api/hid/events/send_key",
+    query: { key: "Enter", state: "true", finish: "true" },
+  });
+
+  for (const keys of [["ctrl", "c"], "ctrl+c", "ctrl,c"]) {
+    const before = upstreamCalls.length;
+    const scRes = await client.request("tools/call", { name: "pikvm_send_shortcut", arguments: { keys } });
+    assert.equal(scRes.result.isError, false);
+    assert.deepEqual(upstreamCalls.slice(before).map((c) => c.query), [
+      { key: "ControlLeft", state: "true", finish: "false" },
+      { key: "KeyC", state: "true", finish: "false" },
+      { key: "KeyC", state: "false", finish: "false" },
+      { key: "ControlLeft", state: "false", finish: "true" },
+    ]);
+  }
+});
