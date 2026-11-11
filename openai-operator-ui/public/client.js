@@ -194,5 +194,5 @@ if (quickPrompts) {
 stopBtn.addEventListener('click', stopTask);
 lockBtn.addEventListener('click', lock);
 refreshBtn.addEventListener('click', refreshSnapshot);
-setInterval(() => { if (!running) refreshSnapshot(); }, 1500);
+setInterval(() => { if (!running) refreshSnapshot(); }, 250);
 if (operatorToken) connect().catch(error => { lock(); authError.textContent = error.message; });

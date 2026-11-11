@@ -1,0 +1,15 @@
+[Unit]
+Description=uStreamer Hardware H.264 Capture & Snapshot Daemon
+After=network.target
+
+[Service]
+Type=simple
+User=root
+# Captures from /dev/video0 (CSI/TC358743 or USB UVC) and encodes via Raspberry Pi hardware H.264 M2M encoder
+ExecStart=/usr/bin/ustreamer --device=/dev/video0 --format=uyvy --dv-timings --h264-m2m-device=/dev/video11 --h264-sink=src.h264 --h264-sink-mode=0666 --h264-sink-rm --h264-bitrate=10000 --h264-gop=30 --desired-fps=60 --host=127.0.0.1 --port=8081 --workers=2
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

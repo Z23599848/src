@@ -1,0 +1,17 @@
+# PiKVM /etc/kvmd/override.yaml
+# Configures USB OTG HID endpoints for keyboard, absolute mouse, and virtual ethernet
+kvmd:
+    hid:
+        type: otg
+
+otg:
+    devices:
+        ethernet:
+            enabled: true
+            driver: ncm
+            host_mac: "48:6f:73:74:50:43"
+            kvm_mac: "42:61:64:55:53:42"
+
+otgnet:
+    firewall:
+        allow_tcp: [22, 80, 443, 8080, 1984]

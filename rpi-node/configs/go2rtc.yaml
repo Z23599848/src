@@ -1,0 +1,12 @@
+# /etc/go2rtc.yaml
+# Ultra-low latency WebRTC and MSE streaming configuration
+api:
+  listen: ":1984"
+
+webrtc:
+  listen: ":8555"
+
+streams:
+  hdmi:
+    # Streams raw H.264 / MJPEG feed from local ustreamer daemon
+    - "http://127.0.0.1:8081/stream"

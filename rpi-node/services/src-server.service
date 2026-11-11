@@ -1,0 +1,17 @@
+[Unit]
+Description=SRC Unified Dual-Channel Server & AI MCP Bridge
+After=network.target go2rtc.service ustreamer-h264.service
+Wants=go2rtc.service ustreamer-h264.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root
+ExecStart=/usr/bin/python3 /usr/local/bin/src_server.py
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+Environment=PORT=8080
+
+[Install]
+WantedBy=multi-user.target

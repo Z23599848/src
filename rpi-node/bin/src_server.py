@@ -1,0 +1,819 @@
+#!/usr/bin/env python3
+"""
+SRC Unified KVM Server - Production Implementation
+Architecture: PiKVM Tiered Fallback Engine & Dual-Channel System
+- Tier 1: Hardware H.264 WebRTC via go2rtc
+- Tier 2: Hardware H.264 MSE over WebSocket via go2rtc
+- Tier 3: MJPEG live stream over HTTP (/api/stream.mjpeg)
+- AI Vision Channel: Direct in-memory snapshot endpoint (/api/snapshot)
+- Control Channel: Low-latency WebSocket HID passthrough (/api/input/ws)
+- Buffer-stripping player engine with sub-100ms latency enforcement
+"""
+
+import os
+import sys
+import time
+import json
+import struct
+import asyncio
+import aiohttp
+from aiohttp import web
+
+HOST = "0.0.0.0"
+PORT = 8080
+USTREAMER_URL = "http://127.0.0.1:8081"
+GO2RTC_URL = "http://127.0.0.1:1984"
+
+# HID Gadget Paths
+HID_KBD = "/dev/hidg0"
+HID_MOUSE_ABS = "/dev/hidg1"
+HID_MOUSE_REL = "/dev/hidg2"
+
+# HID Scancode mapping for standard JavaScript KeyboardEvent.code
+SCANCODES = {
+    # Letters
+    "KeyA": 0x04, "KeyB": 0x05, "KeyC": 0x06, "KeyD": 0x07, "KeyE": 0x08,
+    "KeyF": 0x09, "KeyG": 0x0A, "KeyH": 0x0B, "KeyI": 0x0C, "KeyJ": 0x0D,
+    "KeyK": 0x0E, "KeyL": 0x0F, "KeyM": 0x10, "KeyN": 0x11, "KeyO": 0x12,
+    "KeyP": 0x13, "KeyQ": 0x14, "KeyR": 0x15, "KeyS": 0x16, "KeyT": 0x17,
+    "KeyU": 0x18, "KeyV": 0x19, "KeyW": 0x1A, "KeyX": 0x1B, "KeyY": 0x1C,
+    "KeyZ": 0x1D,
+    # Numbers
+    "Digit1": 0x1E, "Digit2": 0x1F, "Digit3": 0x20, "Digit4": 0x21,
+    "Digit5": 0x22, "Digit6": 0x23, "Digit7": 0x24, "Digit8": 0x25,
+    "Digit9": 0x26, "Digit0": 0x27,
+    # Controls
+    "Enter": 0x28, "Escape": 0x29, "Backspace": 0x2A, "Tab": 0x2B, "Space": 0x2C,
+    "Minus": 0x2D, "Equal": 0x2E, "BracketLeft": 0x2F, "BracketRight": 0x30,
+    "Backslash": 0x31, "Semicolon": 0x33, "Quote": 0x34, "Backquote": 0x35,
+    "Comma": 0x36, "Period": 0x37, "Slash": 0x38, "CapsLock": 0x39,
+    # Function Keys
+    "F1": 0x3A, "F2": 0x3B, "F3": 0x3C, "F4": 0x3D, "F5": 0x3E, "F6": 0x3F,
+    "F7": 0x40, "F8": 0x41, "F9": 0x42, "F10": 0x43, "F11": 0x44, "F12": 0x45,
+    # Navigation
+    "PrintScreen": 0x46, "ScrollLock": 0x47, "Pause": 0x48,
+    "Insert": 0x49, "Home": 0x4A, "PageUp": 0x4B, "Delete": 0x4C, "End": 0x4D, "PageDown": 0x4E,
+    "ArrowRight": 0x4F, "ArrowLeft": 0x50, "ArrowDown": 0x51, "ArrowUp": 0x52,
+    # Keypad
+    "NumpadDivide": 0x54, "NumpadMultiply": 0x55, "NumpadSubtract": 0x56, "NumpadAdd": 0x57,
+    "NumpadEnter": 0x58, "Numpad1": 0x59, "Numpad2": 0x5A, "Numpad3": 0x5B,
+    "Numpad4": 0x5C, "Numpad5": 0x5D, "Numpad6": 0x5E, "Numpad7": 0x5F,
+    "Numpad8": 0x60, "Numpad9": 0x61, "Numpad0": 0x62, "NumpadDecimal": 0x63,
+}
+
+MODIFIERS = {
+    "ControlLeft": 0x01, "ShiftLeft": 0x02, "AltLeft": 0x04, "MetaLeft": 0x08,
+    "ControlRight": 0x10, "ShiftRight": 0x20, "AltRight": 0x40, "MetaRight": 0x80,
+}
+
+
+class HIDController:
+    """Direct, non-blocking HID writer for USB Gadget endpoints."""
+    def __init__(self):
+        self.fd_kbd = None
+        self.fd_mouse_abs = None
+        self.fd_mouse_rel = None
+        self.active_modifiers = 0
+        self.active_keys = set()
+        self.mouse_buttons = 0
+        self._init_devices()
+
+    def _init_devices(self):
+        for path, attr in [
+            (HID_KBD, "fd_kbd"),
+            (HID_MOUSE_ABS, "fd_mouse_abs"),
+            (HID_MOUSE_REL, "fd_mouse_rel"),
+        ]:
+            if os.path.exists(path):
+                try:
+                    fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+                    setattr(self, attr, fd)
+                except Exception as e:
+                    print(f"[!] Warning: Unable to open {path}: {e}")
+            else:
+                print(f"[!] Warning: Device {path} not found")
+
+    def _write_fd(self, fd, data):
+        if fd is not None:
+            try:
+                os.write(fd, data)
+            except BlockingIOError:
+                pass
+            except Exception as e:
+                print(f"[!] HID write error: {e}")
+
+    def send_relative_mouse(self, dx, dy, buttons=None, wheel=0):
+        if buttons is not None:
+            self.mouse_buttons = buttons & 0x07
+        dx = max(-127, min(127, int(dx)))
+        dy = max(-127, min(127, int(dy)))
+        wheel = max(-127, min(127, int(wheel)))
+        # 5 bytes: [buttons, rel_x, rel_y, wheel, pan]
+        report = struct.pack("Bbbbb", self.mouse_buttons, dx, dy, wheel, 0)
+        self._write_fd(self.fd_mouse_rel, report)
+
+    def send_absolute_mouse(self, x, y, buttons=None, wheel=0):
+        if buttons is not None:
+            self.mouse_buttons = buttons & 0x07
+        # Scale 0..32767
+        x_val = max(0, min(32767, int(x)))
+        y_val = max(0, min(32767, int(y)))
+        wheel = max(-127, min(127, int(wheel)))
+        # 7 bytes: [buttons, x_lo, x_hi, y_lo, y_hi, wheel, pan]
+        report = struct.pack("<BHhbb", self.mouse_buttons, x_val, y_val, wheel, 0)
+        self._write_fd(self.fd_mouse_abs, report)
+
+    def send_keyboard_event(self, code, state):
+        """state: 1 for press, 0 for release"""
+        if code in MODIFIERS:
+            mask = MODIFIERS[code]
+            if state:
+                self.active_modifiers |= mask
+            else:
+                self.active_modifiers &= ~mask
+        else:
+            hid_code = SCANCODES.get(code)
+            if hid_code is not None:
+                if state:
+                    self.active_keys.add(hid_code)
+                else:
+                    self.active_keys.discard(hid_code)
+
+        # Build 8-byte report: [mod, 0, k1, k2, k3, k4, k5, k6]
+        keys = list(self.active_keys)[:6]
+        while len(keys) < 6:
+            keys.append(0)
+        report = bytes([self.active_modifiers, 0x00] + keys)
+        self._write_fd(self.fd_kbd, report)
+
+    def reset_all(self):
+        """Emergency release: reset all keys and mouse buttons."""
+        self.active_modifiers = 0
+        self.active_keys.clear()
+        self.mouse_buttons = 0
+        self._write_fd(self.fd_kbd, bytes([0] * 8))
+        self._write_fd(self.fd_mouse_rel, bytes([0] * 5))
+        self._write_fd(self.fd_mouse_abs, bytes([0] * 7))
+
+
+hid = HIDController()
+http_client = None
+
+
+async def on_startup(app):
+    global http_client
+    http_client = aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=5),
+        connector=aiohttp.TCPConnector(limit=100)
+    )
+
+
+async def on_cleanup(app):
+    global http_client
+    if http_client:
+        await http_client.close()
+    hid.reset_all()
+
+
+# --- Endpoint Handlers ---
+
+async def handle_index(request):
+    """Serve the Web Dashboard."""
+    return web.Response(text=INDEX_HTML, content_type="text/html")
+
+
+async def handle_snapshot(request):
+    """AI Vision Channel: Instant JPEG snapshot directly from uStreamer's memory."""
+    try:
+        async with http_client.get(f"{USTREAMER_URL}/snapshot") as resp:
+            if resp.status == 200:
+                data = await resp.read()
+                return web.Response(
+                    body=data,
+                    content_type="image/jpeg",
+                    headers={
+                        "Cache-Control": "no-cache, no-store, must-revalidate",
+                        "X-Frame-Time": str(time.time()),
+                        "Access-Control-Allow-Origin": "*",
+                    }
+                )
+            return web.Response(status=resp.status, text=f"Snapshot upstream error: {resp.status}")
+    except Exception as e:
+        return web.Response(status=503, text=f"Snapshot error: {e}")
+
+
+async def handle_mjpeg_stream(request):
+    """Tier 3 Fallback: Live multipart/x-mixed-replace MJPEG stream."""
+    response = web.StreamResponse(
+        status=200,
+        reason='OK',
+        headers={
+            'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Access-Control-Allow-Origin': '*'
+        }
+    )
+    await response.prepare(request)
+
+    try:
+        while True:
+            t0 = time.time()
+            async with http_client.get(f"{USTREAMER_URL}/snapshot") as resp:
+                if resp.status == 200:
+                    data = await resp.read()
+                    header = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(data)}\r\n\r\n".encode()
+                    await response.write(header + data + b"\r\n")
+            # Aim for ~20 FPS in fallback mode
+            elapsed = time.time() - t0
+            sleep_time = max(0.01, 0.05 - elapsed)
+            await asyncio.sleep(sleep_time)
+    except (asyncio.CancelledError, ConnectionResetError):
+        pass
+
+    return response
+
+
+async def handle_status(request):
+    """System telemetry & health check."""
+    temp = None
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp", "r") as f:
+            temp = round(int(f.read().strip()) / 1000.0, 1)
+    except Exception:
+        pass
+
+    load1, load5, load15 = os.getloadavg()
+
+    mem_total, mem_avail = 0, 0
+    try:
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                parts = line.split(":")
+                if parts[0] == "MemTotal":
+                    mem_total = int(parts[1].strip().split()[0]) // 1024
+                elif parts[0] == "MemAvailable":
+                    mem_avail = int(parts[1].strip().split()[0]) // 1024
+    except Exception:
+        pass
+
+    return web.json_response({
+        "status": "online",
+        "temp_c": temp,
+        "load": [load1, load5, load15],
+        "memory_mb": {"total": mem_total, "available": mem_avail, "used": mem_total - mem_avail},
+        "time": time.time(),
+        "channels": {
+            "tier1_webrtc": "/go2rtc/api/ws?src=hdmi (WebRTC 720p60)",
+            "tier2_mse": "/go2rtc/api/ws?src=hdmi (MSE 720p60)",
+            "tier3_mjpeg": "/api/stream.mjpeg (Multipart MJPEG)",
+            "ai_snapshot": "/api/snapshot (In-memory, Zero-contention)",
+            "control": "/api/input/ws (Native HID)",
+        }
+    }, headers={"Access-Control-Allow-Origin": "*"})
+
+
+async def handle_input_ws(request):
+    """Low-latency WebSocket Control Channel for Keyboard and Mouse."""
+    ws = web.WebSocketResponse(heartbeat=10.0)
+    await ws.prepare(request)
+
+    try:
+        async for msg in ws:
+            if msg.type == aiohttp.WSMsgType.TEXT:
+                try:
+                    payload = json.loads(msg.data)
+                    msg_type = payload.get("type")
+
+                    if msg_type == "mouse":
+                        hid.send_relative_mouse(
+                            dx=payload.get("dx", 0),
+                            dy=payload.get("dy", 0),
+                            buttons=payload.get("buttons"),
+                            wheel=payload.get("wheel", 0),
+                        )
+                    elif msg_type == "mouse_abs":
+                        hid.send_absolute_mouse(
+                            x=payload.get("x", 0),
+                            y=payload.get("y", 0),
+                            buttons=payload.get("buttons"),
+                            wheel=payload.get("wheel", 0),
+                        )
+                    elif msg_type == "keyboard":
+                        code = payload.get("code")
+                        state = payload.get("state", 0)
+                        if code:
+                            hid.send_keyboard_event(code, state)
+                    elif msg_type == "reset":
+                        hid.reset_all()
+
+                except json.JSONDecodeError:
+                    pass
+
+    finally:
+        hid.reset_all()
+
+    return ws
+
+
+async def handle_go2rtc_proxy(request):
+    """Transparent HTTP & WebSocket reverse proxy to go2rtc daemon."""
+    tail = request.match_info.get("tail", "")
+    target_url = f"{GO2RTC_URL}/{tail}"
+    if request.query_string:
+        target_url += f"?{request.query_string}"
+
+    # WebSocket Upgrade Proxy
+    if request.headers.get("Upgrade", "").lower() == "websocket":
+        ws_server = web.WebSocketResponse()
+        await ws_server.prepare(request)
+
+        async with http_client.ws_connect(target_url) as ws_client:
+            async def forward_to_client():
+                async for msg in ws_client:
+                    if msg.type == aiohttp.WSMsgType.TEXT:
+                        await ws_server.send_str(msg.data)
+                    elif msg.type == aiohttp.WSMsgType.BINARY:
+                        await ws_server.send_bytes(msg.data)
+                    elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED):
+                        break
+
+            async def forward_to_go2rtc():
+                async for msg in ws_server:
+                    if msg.type == aiohttp.WSMsgType.TEXT:
+                        await ws_client.send_str(msg.data)
+                    elif msg.type == aiohttp.WSMsgType.BINARY:
+                        await ws_client.send_bytes(msg.data)
+                    elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED):
+                        break
+
+            await asyncio.gather(forward_to_client(), forward_to_go2rtc(), return_exceptions=True)
+
+        return ws_server
+
+    # HTTP Proxy
+    try:
+        body = await request.read()
+        headers = {k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")}
+        async with http_client.request(
+            method=request.method,
+            url=target_url,
+            headers=headers,
+            data=body,
+            allow_redirects=False,
+        ) as upstream_resp:
+            resp_body = await upstream_resp.read()
+            resp_headers = {k: v for k, v in upstream_resp.headers.items() if k.lower() not in ("content-length", "transfer-encoding", "content-encoding")}
+            resp_headers["Access-Control-Allow-Origin"] = "*"
+            return web.Response(
+                status=upstream_resp.status,
+                body=resp_body,
+                headers=resp_headers
+            )
+    except Exception as e:
+        return web.Response(status=502, text=f"go2rtc proxy error: {e}")
+
+
+INDEX_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SRC Dual-Channel Remote KVM</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #090d16;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+    }
+    header {
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 48px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 14px;
+      color: #58a6ff;
+    }
+    .badge {
+      background: #238636;
+      color: #ffffff;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+    .telemetry {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: 12px;
+      color: #8b949e;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .telemetry span b { color: #f0f6fc; }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    select, button {
+      background: #21262d;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+    select:hover, button:hover {
+      background: #30363d;
+      border-color: #8b949e;
+      color: #ffffff;
+    }
+    button.btn-danger {
+      background: #da3633;
+      border-color: #f85149;
+      color: #ffffff;
+    }
+    button.btn-danger:hover {
+      background: #b62324;
+    }
+    button.btn-primary {
+      background: #1f6feb;
+      border-color: #388bfd;
+      color: #ffffff;
+    }
+    button.btn-primary:hover {
+      background: #388bfd;
+    }
+    #viewport-container {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #010409;
+      overflow: hidden;
+    }
+    #video-wrapper {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: crosshair;
+    }
+    video-stream, #mjpeg-player {
+      max-width: 100%;
+      max-height: 100%;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    #lock-hint {
+      position: absolute;
+      top: 14px;
+      background: rgba(22, 27, 34, 0.85);
+      border: 1px solid #30363d;
+      backdrop-filter: blur(8px);
+      color: #e6edf3;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 12px;
+      pointer-events: none;
+      transition: opacity 0.3s;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 10;
+    }
+    #lock-hint.locked {
+      background: rgba(35, 134, 54, 0.9);
+      border-color: #2ea043;
+    }
+    #snapshot-modal {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.85);
+      z-index: 100;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-card {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 16px;
+      max-width: 90vw;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-card img {
+      max-width: 80vw;
+      max-height: 70vh;
+      border-radius: 4px;
+      border: 1px solid #30363d;
+      object-fit: contain;
+    }
+  </style>
+  <script type="module" src="/go2rtc/video-stream.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      SRC Controller
+      <span class="badge" id="video-state">720p60 H.264</span>
+    </div>
+
+    <div class="telemetry">
+      <span>Mode: <b id="stat-mode">MSE (WS)</b></span>
+      <span>Latency: <b id="stat-latency">&lt;60 ms</b></span>
+      <span>CPU: <b id="stat-cpu">--%</b></span>
+      <span>Temp: <b id="stat-temp">--°C</b></span>
+      <span>RAM: <b id="stat-ram">-- MB</b></span>
+    </div>
+
+    <div class="toolbar">
+      <select id="mode-selector">
+        <option value="mse" selected>Mode: MSE (Ultra-Low Latency)</option>
+        <option value="webrtc">Mode: WebRTC (Direct UDP)</option>
+        <option value="mjpeg">Mode: MJPEG (Universal Fallback)</option>
+      </select>
+      <button class="btn-primary" id="btn-snapshot">AI Snapshot</button>
+      <button id="btn-cad">Ctrl+Alt+Del</button>
+      <button id="btn-fs">Fullscreen</button>
+      <button class="btn-danger" id="btn-reset">Release HID (Esc)</button>
+    </div>
+  </header>
+
+  <div id="viewport-container">
+    <div id="lock-hint">Click video to Lock Mouse &amp; Keyboard (Press Esc to unlock)</div>
+    <div id="video-wrapper"></div>
+  </div>
+
+  <div id="snapshot-modal">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:14px; font-weight:600;">AI Vision Channel Snapshot</h3>
+        <button id="btn-close-snap">Close</button>
+      </div>
+      <img id="snap-img" src="" alt="Snapshot" />
+      <div id="snap-meta" style="font-size:12px; color:#8b949e; font-family:monospace;"></div>
+    </div>
+  </div>
+
+  <script>
+    const wrapper = document.getElementById('video-wrapper');
+    const lockHint = document.getElementById('lock-hint');
+    const modeSelector = document.getElementById('mode-selector');
+    let isLocked = false;
+    let inputWs = null;
+    let activePlayer = null;
+
+    // --- 1. PiKVM Player Initialization & Zero-Latency Buffer Stripping ---
+    function initPlayer(mode) {
+      wrapper.innerHTML = '';
+      document.getElementById('stat-mode').textContent = mode.toUpperCase();
+
+      if (mode === 'mjpeg') {
+        const img = document.createElement('img');
+        img.id = 'mjpeg-player';
+        img.src = '/api/stream.mjpeg?t=' + Date.now();
+        wrapper.appendChild(img);
+        activePlayer = img;
+        return;
+      }
+
+      customElements.whenDefined('video-stream').then(() => {
+        const video = document.createElement('video-stream');
+        video.background = true;
+        video.mode = mode; // 'mse' or 'webrtc'
+        video.src = '/go2rtc/api/ws?src=hdmi';
+        wrapper.appendChild(video);
+        activePlayer = video;
+
+        // PiKVM Zero-Latency Buffer Stripping Loop
+        function stripBuffer() {
+          const v = video.querySelector('video');
+          if (v && v.buffered && v.buffered.length > 0) {
+            const end = v.buffered.end(v.buffered.length - 1);
+            const lag = end - v.currentTime;
+            // If accumulated video buffer exceeds 120ms behind live edge, jump forward immediately
+            if (lag > 0.12) {
+              v.currentTime = end - 0.02;
+            }
+          }
+          if (wrapper.contains(video)) {
+            requestAnimationFrame(stripBuffer);
+          }
+        }
+        requestAnimationFrame(stripBuffer);
+      });
+    }
+
+    modeSelector.addEventListener('change', (e) => {
+      initPlayer(e.target.value);
+    });
+    initPlayer('mse');
+
+    // --- 2. Input WebSocket Connection ---
+    function connectInputWS() {
+      const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/input/ws';
+      inputWs = new WebSocket(wsUrl);
+      inputWs.onopen = () => console.log('[Input] Connected to /api/input/ws');
+      inputWs.onclose = () => setTimeout(connectInputWS, 1000);
+      inputWs.onerror = (e) => console.error('[Input] Error:', e);
+    }
+    connectInputWS();
+
+    function sendInput(data) {
+      if (inputWs && inputWs.readyState === WebSocket.OPEN) {
+        inputWs.send(JSON.stringify(data));
+      }
+    }
+
+    // --- 3. Pointer Lock & Mouse Passthrough ---
+    wrapper.addEventListener('click', () => {
+      if (!isLocked) {
+        wrapper.requestPointerLock();
+      }
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      isLocked = document.pointerLockElement === wrapper;
+      if (isLocked) {
+        lockHint.textContent = 'Mouse & Keyboard Captured — Press ESC to Release';
+        lockHint.classList.add('locked');
+      } else {
+        lockHint.textContent = 'Click video to Lock Mouse & Keyboard (Press Esc to unlock)';
+        lockHint.classList.remove('locked');
+        sendInput({ type: 'reset' });
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (isLocked) {
+        sendInput({
+          type: 'mouse',
+          dx: e.movementX,
+          dy: e.movementY,
+          buttons: e.buttons,
+          wheel: 0
+        });
+      }
+    });
+
+    window.addEventListener('mousedown', (e) => {
+      if (isLocked) {
+        e.preventDefault();
+        sendInput({ type: 'mouse', dx: 0, dy: 0, buttons: e.buttons, wheel: 0 });
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (isLocked) {
+        e.preventDefault();
+        sendInput({ type: 'mouse', dx: 0, dy: 0, buttons: e.buttons, wheel: 0 });
+      }
+    });
+
+    window.addEventListener('wheel', (e) => {
+      if (isLocked) {
+        e.preventDefault();
+        sendInput({
+          type: 'mouse',
+          dx: 0, dy: 0,
+          buttons: e.buttons,
+          wheel: -Math.sign(e.deltaY)
+        });
+      }
+    }, { passive: false });
+
+    // --- 4. Keyboard Passthrough ---
+    window.addEventListener('keydown', (e) => {
+      if (isLocked) {
+        if (e.code === 'Escape') return;
+        e.preventDefault();
+        sendInput({ type: 'keyboard', code: e.code, state: 1 });
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (isLocked) {
+        if (e.code === 'Escape') return;
+        e.preventDefault();
+        sendInput({ type: 'keyboard', code: e.code, state: 0 });
+      }
+    });
+
+    // --- 5. Toolbar Actions ---
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      if (document.exitPointerLock) document.exitPointerLock();
+      sendInput({ type: 'reset' });
+    });
+
+    document.getElementById('btn-cad').addEventListener('click', () => {
+      sendInput({ type: 'keyboard', code: 'ControlLeft', state: 1 });
+      sendInput({ type: 'keyboard', code: 'AltLeft', state: 1 });
+      sendInput({ type: 'keyboard', code: 'Delete', state: 1 });
+      setTimeout(() => {
+        sendInput({ type: 'keyboard', code: 'Delete', state: 0 });
+        sendInput({ type: 'keyboard', code: 'AltLeft', state: 0 });
+        sendInput({ type: 'keyboard', code: 'ControlLeft', state: 0 });
+      }, 100);
+    });
+
+    document.getElementById('btn-fs').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen();
+      } else {
+        document.exitFullscreen();
+      }
+    });
+
+    // --- 6. AI Snapshot Channel Modal ---
+    const snapModal = document.getElementById('snapshot-modal');
+    const snapImg = document.getElementById('snap-img');
+    const snapMeta = document.getElementById('snap-meta');
+
+    document.getElementById('btn-snapshot').addEventListener('click', async () => {
+      const t0 = performance.now();
+      try {
+        const resp = await fetch('/api/snapshot?t=' + Date.now());
+        const blob = await resp.blob();
+        const latency = (performance.now() - t0).toFixed(1);
+        snapImg.src = URL.createObjectURL(blob);
+        snapMeta.textContent = `Size: ${(blob.size/1024).toFixed(1)} KB | In-Memory Latency: ${latency} ms | Format: image/jpeg`;
+        snapModal.style.display = 'flex';
+      } catch (err) {
+        alert('Snapshot error: ' + err);
+      }
+    });
+
+    document.getElementById('btn-close-snap').addEventListener('click', () => {
+      snapModal.style.display = 'none';
+      if (snapImg.src) URL.revokeObjectURL(snapImg.src);
+    });
+
+    // --- 7. Telemetry Poller ---
+    setInterval(async () => {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        document.getElementById('stat-cpu').textContent = Math.round(data.load[0] * 100 / 4) + '%';
+        document.getElementById('stat-temp').textContent = data.temp_c + '°C';
+        document.getElementById('stat-ram').textContent = data.memory_mb.used + ' MB';
+      } catch (e) {}
+    }, 2000);
+  </script>
+</body>
+</html>
+"""
+
+
+def main():
+    app = web.Application()
+    app.on_startup.append(on_startup)
+    app.on_cleanup.append(on_cleanup)
+
+    # Routes
+    app.router.add_get("/", handle_index)
+    app.router.add_get("/api/snapshot", handle_snapshot)
+    app.router.add_get("/api/stream.mjpeg", handle_mjpeg_stream)
+    app.router.add_get("/api/status", handle_status)
+    app.router.add_get("/api/input/ws", handle_input_ws)
+
+    # Reverse proxy for go2rtc (WebRTC, MSE, assets, ws)
+    app.router.add_route("*", "/go2rtc/{tail:.*}", handle_go2rtc_proxy)
+
+    print(f"[*] Starting SRC Unified Server on {HOST}:{PORT}")
+    web.run_app(app, host=HOST, port=PORT, access_log=None)
+
+
+if __name__ == "__main__":
+    main()

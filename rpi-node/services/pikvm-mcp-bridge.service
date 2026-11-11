@@ -1,0 +1,18 @@
+[Unit]
+Description=PiKVM Pure Headless WebRTC KVM & AI MCP Bridge Server
+After=kvmd.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /usr/local/bin/pikvm_bridge.py
+Restart=always
+RestartSec=3
+Environment=PORT=8080
+Environment=PIKVM_HOST=127.0.0.1
+Environment=PIKVM_USER=admin
+Environment=PIKVM_PASS=admin
+
+[Install]
+WantedBy=multi-user.target

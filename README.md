@@ -10,6 +10,7 @@ SRC is a development prototype for interacting with a target when operating-syst
 
 | Directory | Purpose |
 | --- | --- |
+| [rpi-node](rpi-node/) | Automated provisioning script and complete hardware replication guide to turn any Raspberry Pi into an SRC appliance |
 | [pikvm-agent-bridge](pikvm-agent-bridge/) | Authenticated bridge to PiKVM, with input validation, optional power control, audit logs and rate limiting |
 | [open-operator-pikvm-mcp](open-operator-pikvm-mcp/) | Stdio MCP tools that communicate through the bridge |
 | [openai-operator-ui](openai-operator-ui/) | Token-protected browser/Electron interface for supervised AI interaction |

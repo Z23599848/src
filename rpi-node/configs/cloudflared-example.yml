@@ -1,0 +1,20 @@
+# /etc/cloudflared/config.yml (Template)
+# Enables secure zero-trust tunnel to your SRC Raspberry Pi without port forwarding.
+tunnel: YOUR_TUNNEL_UUID_HERE
+credentials-file: /etc/cloudflared/YOUR_TUNNEL_UUID_HERE.json
+
+ingress:
+  # Public HTTPS Web / MCP interface (e.g. src.yourdomain.org)
+  - hostname: src.yourdomain.org
+    service: http://127.0.0.1:8080
+
+  # Low-latency WebRTC streaming port
+  - hostname: webrtc.yourdomain.org
+    service: http://127.0.0.1:1984
+
+  # Secure SSH access over Cloudflare Zero Trust (e.g. ssh.yourdomain.org)
+  - hostname: ssh.yourdomain.org
+    service: ssh://localhost:22
+
+  # Fallback rule (required by cloudflared)
+  - service: http_status:404

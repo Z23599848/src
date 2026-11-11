@@ -1,0 +1,14 @@
+[Unit]
+Description=go2rtc WebRTC Streaming Engine
+After=kvmd.service ustreamer-h264.service network.target
+Wants=ustreamer-h264.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/go2rtc -config /etc/go2rtc.yaml
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
