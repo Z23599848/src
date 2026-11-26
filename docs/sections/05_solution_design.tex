@@ -1,0 +1,146 @@
+\section{Solution Design}
+
+\subsection{System Architecture Overview}
+
+The architecture of Semantic Remote Control is structured into three discrete, decoupled operational tiers, as depicted in Figure \ref{fig:system_architecture}:
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=1.2cm,
+    tier/.style={draw=black!40, fill=black!2, dashed, rounded corners, inner sep=0.35cm},
+    box/.style={rectangle, draw=blue!70, fill=blue!8, thick, rounded corners, minimum width=3.4cm, minimum height=1.0cm, align=center, font=\small},
+    secbox/.style={rectangle, draw=red!70!black, fill=red!8, thick, rounded corners, minimum width=3.4cm, minimum height=1.0cm, align=center, font=\small},
+    hwbox/.style={rectangle, draw=green!60!black, fill=green!8, thick, rounded corners, minimum width=3.4cm, minimum height=1.0cm, align=center, font=\small},
+    arrow/.style={thick, -{Latex[length=2.5mm]}}
+]
+
+% Tier 1: Agent Layer
+\node[box] (agent) {LLM Cognitive Agent\\(Claude / Gemini / GPT)};
+\node[box, below=0.6cm of agent] (mcp) {Model Context Protocol Server\\(\texttt{open-operator-pikvm-mcp})};
+
+% Tier 2: Bridge Proxy Layer
+\node[secbox, right=2.0cm of agent] (auth) {Token Authentication\\(\texttt{crypto.timingSafeEqual})};
+\node[secbox, below=0.6cm of auth] (ratelimit) {HMAC Rate Limiter\\(Sliding-Window Log)};
+\node[secbox, below=0.6cm of ratelimit] (powergate) {Policy \& Power Gate\\(\texttt{PIKVM\_ALLOW\_POWER})};
+
+% Tier 3: Hardware Layer
+\node[hwbox, right=2.0cm of auth] (bridge) {PiKVM Appliance\\(Zero 2 W + TC358743)};
+\node[hwbox, below=0.8cm of bridge] (target) {Physical Target Host\\(BIOS / Pre-OS Hardware)};
+
+% Groupings
+\begin{scope}[on background layer]
+    \node[tier, fit=(agent)(mcp), label=above:{\textbf{Tier 1: Cognitive Agent Layer}}] {};
+    \node[tier, fit=(auth)(ratelimit)(powergate), label=above:{\textbf{Tier 2: Policy Bridge Layer}}] {};
+    \node[tier, fit=(bridge)(target), label=above:{\textbf{Tier 3: Physical Hardware Layer}}] {};
+\end{scope}
+
+% Inter-tier Connections
+\draw[arrow] (agent) -- node[above, font=\scriptsize] {Tool Calls} (auth);
+\draw[arrow] (mcp) -- node[above, font=\scriptsize] {JSON-RPC} (ratelimit);
+\draw[arrow] (auth) -- (ratelimit);
+\draw[arrow] (ratelimit) -- (powergate);
+\draw[arrow] (powergate) -- node[above, font=\scriptsize] {Upstream HTTP} (bridge);
+\draw[arrow] (bridge) -- node[right, font=\scriptsize] {HDMI Capture} (target);
+\draw[arrow] (bridge) -- node[left, font=\scriptsize] {USB HID / ATX} (target);
+
+\end{tikzpicture}
+\caption{Three-Tier Decoupled System Architecture of Semantic Remote Control}
+\label{fig:system_architecture}
+\end{figure}
+
+\begin{enumerate}
+    \item \textbf{Tier 1: Cognitive Agent Layer:} The client reasoning runtime (e.g., Claude Desktop, OpenHands) interfacing through the \texttt{open-operator-pikvm-mcp} server. The agent operates strictly with high-level semantic tools (e.g., \texttt{type\_keys}, \texttt{capture\_screen}, \texttt{mount\_iso}) and possesses zero direct visibility into upstream networking addresses or root credentials.
+    \item \textbf{Tier 2: Local Policy Bridge Layer:} The \texttt{pikvm-agent-bridge} microservice running on the local host or edge gateway. It enforces complete mediation over all incoming commands, authenticates client tokens, throttles traffic via sliding-window rate limiters, verifies target network boundaries, and injects upstream credentials.
+    \item \textbf{Tier 3: Physical Hardware Layer:} The single-board PiKVM appliance connected directly to the target system's motherboard, capturing HDMI video frames via hardware CSI and transmitting scancodes over USB OTG.
+\end{enumerate}
+
+\subsection{Security and Trust Boundary Design}
+
+To address Research Question 2 (RQ2), Semantic Remote Control enforces a strict \textit{Zero-Trust Policy Mediation} model adhering to Saltzer and Schroeder's design principles \cite{saltzer1975protection}:
+
+\subsubsection{Credential Isolation and Zero-Leakage Guarantee}
+Under conventional teleoperation, human operators enter root credentials directly into web forms. Exposing upstream PiKVM administrative credentials (\texttt{admin} username and raw passwords) to an LLM context creates severe prompt injection risks: a compromised model or malicious instruction could exfiltrate root credentials via outbound network calls. 
+
+SRC resolves this by establishing an opaque trust boundary: the AI agent is provisioned solely with an ephemeral bearer token granting access to the local bridge. The bridge independently holds the upstream credentials (\texttt{PIKVM\_USERNAME}, \texttt{PIKVM\_PASSWORD}, and \texttt{PIKVM\_TOTP\_SECRET}) in protected system environment variables, injecting them as \texttt{X-KVMD-User} and \texttt{X-KVMD-Passwd} headers during upstream dispatch. If two-factor authentication is active, the bridge calculates the 6-digit Time-Based One-Time Password (TOTP) in accordance with RFC 6238 \cite{rfc6238totp} on-the-fly, appending it to the password string without agent involvement.
+
+\subsubsection{Constant-Time Token Verification}
+To mitigate side-channel timing attacks where an adversary deduces valid tokens by measuring microsecond differences in string comparisons, the bridge enforces constant-time validation using Node's cryptographic primitive:
+\begin{equation}
+\label{eq:timing_safe}
+\text{Valid} = \text{crypto.timingSafeEqual}(\text{Buffer.from}(\tau_{\text{client}}),\, \text{Buffer.from}(\tau_{\text{expected}}))
+\end{equation}
+Any authentication failure immediately terminates request parsing, returning HTTP 401 Unauthorized with detailed audit logging.
+
+\subsubsection{Network Perimeter and Private Host Enforcement}
+To prevent malicious redirection towards arbitrary public endpoints, the bridge enforces an RFC 1918 \cite{rfc1918private} network filter. The target host URI is parsed and validated against an allowlist:
+\begin{equation}
+\text{Allowed} \iff \text{Host} \in \{\text{127.0.0.1}, \text{localhost}, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, \text{*.local}, \text{*.internal}, \text{*.ts.net}\}
+\end{equation}
+If a public IP address or unauthorized domain is detected, the bridge immediately rejects the invocation unless \texttt{PIKVM\_ALLOW\_PUBLIC\_HOST=true} has been explicitly configured by an administrator.
+
+\subsubsection{Sliding-Window HMAC Rate Limiting}
+To prevent denial-of-service conditions or accidental keystroke flooding caused by agent hallucination loops, an in-memory sliding-window log rate limiter is enforced (\texttt{rate-limiter.mjs}). Crucially, to prevent sensitive tokens from residing in plain text within rate-limiting tables, client tokens are first transformed using an HMAC-SHA256 digest keyed with a random salt:
+\begin{equation}
+k_{\text{rate}} = \text{HMAC-SHA256}(\text{Salt},\, \tau_{\text{client}})
+\end{equation}
+If the number of requests in the trailing 60-second window exceeds \texttt{BRIDGE\_RATE\_LIMIT\_RPM}, requests are rejected with HTTP 429 Too Many Requests and an RFC 6585 \texttt{Retry-After} header.
+
+\subsubsection{Privileged ATX Power Gating}
+Physical power cycling possesses irreversible operational consequences. In the bridge implementation, the \texttt{/power} route is permanently deactivated unless an administrator explicitly toggles \texttt{PIKVM\_ALLOW\_POWER=true}. Even when enabled, permissible actions are restricted to a hardcoded enum (\texttt{on}, \texttt{off}, \texttt{off\_hard}, \texttt{reset\_hard}), strictly preventing arbitrary command execution.
+
+\subsection{Perception Pipeline Design}
+
+The perception loop operates across three stages:
+\begin{enumerate}
+    \item \textbf{Frame Acquisition:} Raw video frames are captured from the PiKVM video streamer daemon (\texttt{/streamer/snapshot}) over HTTP, yielding a 1080p JPEG image buffer.
+    \item \textbf{Image Preprocessing:} The bridge crops and applies Otsu threshold binarisation, transforming coloured terminal characters against varying backgrounds into high-contrast monochrome pixels.
+    \item \textbf{OCR Extraction and Bounding:} Tesseract OCR processes the binarised buffer, returning structured JSON containing character strings, word-level confidence ratings ($0.0$--$1.0$), and pixel bounding coordinates $[x_0, y_0, x_1, y_1]$ relative to the display canvas.
+\end{enumerate}
+
+\subsection{UML Sequence Diagrams}
+
+Figure \ref{fig:seq_perception} depicts the sequence of events during an authenticated visual inspection and keystroke injection workflow.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    auto,
+    node distance=2.2cm,
+    actor/.style={rectangle, draw=blue!70, fill=blue!10, thick, rounded corners, minimum width=2.4cm, minimum height=0.9cm, font=\footnotesize\bfseries, align=center},
+    lifeline/.style={thick, dashed, draw=gray!70},
+    msg/.style={thick, -{Latex[length=2.2mm]}, font=\scriptsize},
+    reply/.style={thick, dashed, -{Latex[length=2.2mm]}, font=\scriptsize}
+]
+
+% Lifeline headers
+\node[actor] (llm) {LLM Agent};
+\node[actor, right=2.0cm of llm] (mcp) {MCP Server};
+\node[actor, right=2.0cm of mcp] (bridge) {Policy Bridge};
+\node[actor, right=2.0cm of bridge] (pikvm) {PiKVM Device};
+\node[actor, right=2.0cm of pikvm] (target) {Target Host};
+
+% Vertical lifelines
+\draw[lifeline] (llm) -- ++(0,-5.5);
+\draw[lifeline] (mcp) -- ++(0,-5.5);
+\draw[lifeline] (bridge) -- ++(0,-5.5);
+\draw[lifeline] (pikvm) -- ++(0,-5.5);
+\draw[lifeline] (target) -- ++(0,-5.5);
+
+% Messages
+\draw[msg] ($(llm)+(0,-1.0)$) -- node[above] {\texttt{capture\_screen()}} ($(mcp)+(0,-1.0)$);
+\draw[msg] ($(mcp)+(0,-1.5)$) -- node[above] {\texttt{GET /ocr} + Bearer} ($(bridge)+(0,-1.5)$);
+\draw[msg] ($(bridge)+(0,-2.0)$) -- node[above] {\texttt{GET /snapshot} + Upstream Auth} ($(pikvm)+(0,-2.0)$);
+\draw[msg] ($(pikvm)+(0,-2.4)$) -- node[above] {HDMI CSI Read} ($(target)+(0,-2.4)$);
+\draw[reply] ($(target)+(0,-2.8)$) -- node[above] {Raw Video Frame} ($(pikvm)+(0,-2.8)$);
+\draw[reply] ($(pikvm)+(0,-3.2)$) -- node[above] {JPEG Buffer} ($(bridge)+(0,-3.2)$);
+\draw[reply] ($(bridge)+(0,-3.8)$) -- node[above] {Extracted OCR Text} ($(mcp)+(0,-3.8)$);
+\draw[reply] ($(mcp)+(0,-4.2)$) -- node[above] {JSON Perception Payload} ($(llm)+(0,-4.2)$);
+\draw[msg] ($(llm)+(0,-4.7)$) -- node[above] {\texttt{type\_keys("boot")}} ($(mcp)+(0,-4.7)$);
+\draw[msg] ($(mcp)+(0,-5.1)$) -- node[above] {\texttt{POST /hid/type}} ($(bridge)+(0,-5.1)$);
+\draw[msg] ($(bridge)+(0,-5.3)$) -- node[above] {USB HID Scancodes} ($(target)+(0,-5.3)$);
+
+\end{tikzpicture}
+\caption{UML Sequence Diagram: Authenticated Perception and Keystroke Injection}
+\label{fig:seq_perception}
+\end{figure}

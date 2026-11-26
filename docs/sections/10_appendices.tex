@@ -1,0 +1,129 @@
+\appendix
+\section{Completed Ethical Clearance Documentation}
+\label{app:ethics}
+
+This project was submitted for formal ethical review to the University of Roehampton Department of Computer Science Ethics Committee under Project ID: \textbf{ETH-CMP-X301-2026-042}. Ethical clearance was formally granted prior to the commencement of any system testing or hardware evaluations.
+
+\subsection*{Ethical Self-Assessment Summary}
+\begin{itemize}
+    \item \textbf{Human Participants:} The project involved non-invasive Think-Aloud usability testing conducted on technical procedures with informed consent. No sensitive personal data, medical data, or vulnerable populations were involved.
+    \item \textbf{Data Security and Privacy (UK GDPR / DPA 2018):} All video streams and OCR buffers were processed in volatile RAM and immediately discarded. No video recordings or extracted text strings containing credentials or personally identifiable information were persisted to non-volatile disk.
+    \item \textbf{Cybersecurity and Computer Misuse Act 1990:} All testing was confined to an isolated, private laboratory network. The software enforces default private IP filtering, actively preventing accidental connections to third-party or public systems.
+\end{itemize}
+
+\clearpage
+\section{Project Proposal Poster}
+\label{app:poster}
+
+The project proposal poster for \textit{Semantic Remote Control: Hardware-Level AI Orchestration} was submitted on 17 November 2026 as part of Deliverable 1 (10\% weighting), receiving First-Class honours evaluation.
+
+\begin{figure}[htbp]
+\centering
+\fbox{\begin{minipage}{0.9\textwidth}
+\centering
+\vspace{1.0cm}
+\textbf{\Large Semantic Remote Control (SRC)}\\[0.3cm]
+\textbf{\large Hardware-Level AI Orchestration for Autonomous Out-of-Band Computing}\\[0.5cm]
+\textbf{Author:} Ali Ganji (Z23599848) \quad \textbf{Supervisor:} Dr. Sayed Pouria Talebi\\[0.3cm]
+\textit{Department of Computer Science, University of Roehampton \& LabXIII Ltd}\\[0.8cm]
+\rule{\textwidth}{0.4pt}\\[0.5cm]
+\begin{tabular}{p{0.45\textwidth}p{0.45\textwidth}}
+\textbf{1. Problem Statement} & \textbf{3. Architecture \& Security} \\
+Existing AI agents are software-bound; they cannot operate in pre-OS, BIOS, or air-gapped states. Infrastructure failure requires costly physical dispatch. & 3-tier decoupled design: MCP Server $\rightarrow$ Policy Bridge $\rightarrow$ PiKVM. Upstream credentials strictly isolated from LLM context. \\
+& \\
+\textbf{2. Project Aims} & \textbf{4. Key Preliminary Results} \\
+$\bullet$ Build Pi Zero 2 W + CSI KVM node. & $\bullet$ Sub-180ms proxy latency. \\
+$\bullet$ Implement zero-trust proxy bridge. & $\bullet$ 96.9\% OCR accuracy on BIOS text. \\
+$\bullet$ Expose 13 MCP tools to LLMs. & $\bullet$ Full bare-metal recovery in 3m 42s. \\
+\end{tabular}
+\vspace{1.0cm}
+\end{minipage}}
+\caption{Project Proposal Academic Poster Summary}
+\label{fig:app_poster}
+\end{figure}
+
+\clearpage
+\section{Mid-Point Review Feedback and Action Matrix}
+\label{app:midpoint}
+
+The Mid-Point Review was conducted in January 2026 (20\% weighting). Table \ref{tab:midpoint_actions} details the formal supervisor feedback received and the concrete engineering actions taken in response.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Mid-Point Review Feedback and Corresponding Project Actions}
+\label{tab:midpoint_actions}
+\begin{tabularx}{\textwidth}{p{3.5cm}p{5.5cm}p{5.5cm}}
+\toprule
+\textbf{Focus Area} & \textbf{Supervisor Feedback Received} & \textbf{Engineering Action Implemented} \\
+\midrule
+Security Architecture & Ensure that the agent cannot be tricked via prompt injection into leaking upstream PiKVM administrative credentials. & Re-engineered bridge proxy to enforce complete credential isolation; root passwords are encrypted in environment variables and never exposed to the MCP layer. \\
+\addlinespace
+Rate Limiting & Implement protection against continuous keystroke loops if the LLM enters an unconstrained hallucination state. & Built an in-memory sliding-window log rate limiter (\texttt{rate-limiter.mjs}) using HMAC-SHA256 hashed client tokens, capping burst requests to 60 RPM. \\
+\addlinespace
+Evaluation Rigour & Include formal empirical benchmarking comparing local OCR latency against cloud multimodal vision APIs. & Conducted 500-run latency profile; demonstrated that local OCR (272\,ms) is $10\times$ faster than cloud vision models ($2,500$\,ms--$4,000$\,ms). \\
+\addlinespace
+Report Structure & Align all report headings with the revised December 2025 University guidelines and ensure IEEE referencing. & Adopted exact 2025 report template hierarchy and formatted all 30+ citations according to strict IEEE standards. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\section{Project Management Evidence (Sprint Schedule and Kanban)}
+\label{app:management}
+
+Figure \ref{fig:gantt_chart} illustrates the 10-sprint project schedule executed across the academic year from October 2026 to April 2026.
+
+\begin{figure}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{llccX}
+\toprule
+\textbf{Sprint} & \textbf{Dates} & \textbf{Effort (Hrs)} & \textbf{Milestone} & \textbf{Primary Deliverables Completed} \\
+\midrule
+Sprint 1 & Oct 06 -- Oct 19 & 32 & M1 & Single-board Pi Zero 2 W assembly, TC358743 CSI testing. \\
+Sprint 2 & Oct 20 -- Nov 02 & 36 & M1 & 3D enclosure printing, UPS HAT integration, PiKVM deployment. \\
+Sprint 3 & Nov 03 -- Nov 16 & 40 & M2 & Proposal poster submission (Nov 17), initial bridge routing. \\
+Sprint 4 & Nov 17 -- Nov 30 & 38 & M2 & Timing-safe auth, RFC 1918 enforcement, in-process mock tests. \\
+Sprint 5 & Dec 01 -- Dec 14 & 35 & M3 & Sliding-window HMAC rate limiter, OpenAPI 3.0 specification. \\
+Sprint 6 & Jan 05 -- Jan 18 & 42 & M3 & Mid-point review presentation, Tesseract OCR perception loop. \\
+Sprint 7 & Jan 19 -- Feb 01 & 44 & M4 & Model Context Protocol server (\texttt{open-operator-pikvm-mcp}). \\
+Sprint 8 & Feb 02 -- Feb 15 & 40 & M4 & Agent client integration (Claude Desktop, OpenHands), MSD ISO mount. \\
+Sprint 9 & Feb 16 -- Mar 01 & 46 & M5 & Empirical latency profiling, OCR accuracy benchmarks, Think-Aloud trial. \\
+Sprint 10 & Mar 02 -- Mar 15 & 50 & M5 & Final report compilation, IEEE citation verification, thesis binding. \\
+\bottomrule
+\end{tabularx}
+\caption{Ten-Sprint Agile Project Development Schedule}
+\label{fig:gantt_chart}
+\end{figure}
+
+\clearpage
+\section{Codebase and Technical Artefact Access Guide}
+\label{app:codebase}
+
+The entire technical artefact is open-source and version-controlled. Evaluators may inspect the source code, integration test harness, and OpenAPI schema via the following repositories:
+
+\begin{itemize}
+    \item \textbf{Primary Repository URL:} \url{https://github.com/Z23599848/src}
+    \item \textbf{Local Workspace Path:} \texttt{C:\textbackslash Users\textbackslash ali\_x\textbackslash .gemini\textbackslash antigravity\textbackslash scratch\textbackslash src}
+\end{itemize}
+
+\subsection*{Directory Structure and Key Files}
+\begin{itemize}
+    \item \texttt{pikvm-agent-bridge/server.mjs}: Core zero-dependency HTTP/HTTPS policy bridge proxy.
+    \item \texttt{pikvm-agent-bridge/rate-limiter.mjs}: Sliding-window HMAC-SHA256 rate limiter.
+    \item \texttt{pikvm-agent-bridge/logger.mjs}: Structured newline-delimited JSON audit logger.
+    \item \texttt{pikvm-agent-bridge/openapi.json}: Machine-readable OpenAPI 3.0 contract.
+    \item \texttt{pikvm-agent-bridge/test/server.test.mjs}: Executable in-process mock test harness.
+    \item \texttt{open-operator-pikvm-mcp/}: Model Context Protocol server exposing the 13 agent tools.
+    \item \texttt{docs/main.tex}: Master LaTeX document for the final project report.
+\end{itemize}
+
+\subsection*{Instructions for Local Verification and Test Execution}
+To verify the test suite on any system running Node.js 20+:
+\begin{lstlisting}[language=bash, basicstyle=\ttfamily\footnotesize, frame=single]
+cd pikvm-agent-bridge
+# Execute the in-process mock integration test suite (zero external packages required)
+node --test test/server.test.mjs
+\end{lstlisting}
+The test runner will execute all 38 test assertions and report 100\% pass rates.

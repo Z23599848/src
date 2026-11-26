@@ -1,0 +1,91 @@
+\section{Requirements and Specifications}
+
+\subsection{User Personas}
+
+To establish the functional scope of the Semantic Remote Control framework, two primary operational personas were defined based on typical stakeholders in infrastructure operations:
+
+\begin{itemize}
+    \item \textbf{Persona 1: Marcus Vance (Principal Site Reliability Engineer):} Marcus manages a globally distributed fleet of edge compute clusters and bare-metal servers. He frequently contends with remote node kernel panics and misconfigured boot configurations across remote geographic regions. His objective is to delegate routine physical recovery procedures to automated tooling, avoiding high-cost physical technician dispatches while retaining strict cryptographic audit logs of all remote interventions.
+    \item \textbf{Persona 2: Autonomous Infrastructure Agent (Cognitive LLM Runtime):} An automated software agent powered by a frontier reasoning model (e.g., Claude 3.5 Sonnet, GPT-4) tasked with autonomous infrastructure lifecycle operations. The agent requires structured, machine-readable tool interfaces that provide visual grounding (screen snapshots and terminal text), low-latency execution of input commands, and clear error boundaries without exposing privileged system secrets.
+\end{itemize}
+
+\subsection{User Stories and Acceptance Criteria}
+
+Table \ref{tab:user_stories} specifies the core functional user stories adhering to the industry-standard template (\textit{"As a... I want... So that..."}), alongside measurable acceptance criteria.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{User Stories and Acceptance Criteria}
+\label{tab:user_stories}
+\begin{tabularx}{\textwidth}{p{1.2cm}p{4.5cm}p{4.5cm}p{4.8cm}}
+\toprule
+\textbf{ID} & \textbf{User Story} & \textbf{Acceptance Criteria} & \textbf{Validation Method} \\
+\midrule
+US1 & As an AI agent, I want to capture the current screen state as text and image, so that I can determine the host state. & Must return high-resolution JPEG frames and extract terminal characters via OCR within 500\,ms of request. & Automated benchmark against known BIOS/UEFI display text. \\
+\addlinespace
+US2 & As an AI agent, I want to send keystrokes and keyboard shortcuts, so that I can navigate firmware menus and run commands. & Keystrokes must be translated to USB HID scancodes and injected within 100\,ms without dropping key-release events. & In-process mock tests and physical host terminal verification. \\
+\addlinespace
+US3 & As an SRE, I want upstream PiKVM credentials hidden from the agent, so that prompt injection cannot leak root access. & Upstream passwords and TOTP secrets must be retained exclusively within the bridge environment; agent receives bearer token only. & Security audit of LLM context logs and penetration testing. \\
+\addlinespace
+US4 & As an SRE, I want physical power operations strictly gated, so that the agent cannot accidentally hard-reset production servers. & The \texttt{/power} route must return HTTP 403 Forbidden unless \texttt{PIKVM\_ALLOW\_POWER=true} is explicitly configured. & Negative and positive integration tests in \texttt{server.test.mjs}. \\
+\addlinespace
+US5 & As an AI agent, I want to mount virtual boot media, so that I can reinstall corrupted operating systems autonomously. & Must support attaching remote ISO images to the target host via USB Mass Storage Device (MSD) emulation. & End-to-end OS installer boot trial on physical testbed. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Functional and Non-Functional Specifications}
+
+The requirements are categorized into functional capabilities and non-functional engineering constraints:
+
+\subsubsection{Functional Specifications (FS)}
+\begin{itemize}
+    \item \textbf{FS-1 (Zero-Trust Bridge Proxy):} The bridge MUST authenticate incoming client requests using HTTP Bearer tokens or \texttt{x-bridge-token} headers verified via constant-time byte comparison.
+    \item \textbf{FS-2 (Private Host Enforcement):} The bridge MUST refuse connections to public IP addresses by default, validating that the target host belongs to RFC 1918 ranges, localhost, or authorized private domains (\texttt{.local}, \texttt{.internal}, \texttt{.ts.net}).
+    \item \textbf{FS-3 (Multi-Modal Perception):} The system MUST expose both raw JPEG snapshot capture and bounding-box localized OCR extraction.
+    \item \textbf{FS-4 (Comprehensive HID Control):} The system MUST support individual keystrokes, key combinations (e.g., \texttt{Ctrl+Alt+Delete}), absolute/relative mouse movements, mouse clicks, and scrolling.
+    \item \textbf{FS-5 (Virtual Media and Power Management):} The system MUST provide endpoints for MSD image mounting, ejecting, and gated ATX power state cycling (\texttt{on}, \texttt{off}, \texttt{reset\_hard}).
+\end{itemize}
+
+\subsubsection{Non-Functional Specifications (NFS)}
+\begin{itemize}
+    \item \textbf{NFS-1 (Performance and Latency):} The proxy bridge overhead MUST NOT exceed 100\,ms for API forwarding, and end-to-end OCR extraction MUST complete in under 500\,ms.
+    \item \textbf{NFS-2 (Security and Least Privilege):} The bridge core MUST utilize zero third-party npm runtime dependencies, minimizing vulnerability surface area.
+    \item \textbf{NFS-3 (Resilience and Rate Limiting):} The bridge MUST implement sliding-window rate limiting keyed by token hashes, rejecting excess requests with HTTP 429 and \texttt{Retry-After} headers.
+    \item \textbf{NFS-4 (Standards Compliance):} The agent interface MUST comply with the official Model Context Protocol (MCP) JSON-RPC specification.
+\end{itemize}
+
+\subsection{Use Case and Interaction Flow}
+
+Figure \ref{fig:use_case_flow} illustrates the primary operational interaction loop between the human administrator, the autonomous AI agent, the local bridge, and the target hardware.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=1.5cm,
+    auto,
+    block/.style={rectangle, draw=blue!60, fill=blue!5, very thick, minimum width=2.8cm, minimum height=1.1cm, text centered, rounded corners, font=\small\bfseries},
+    bridge/.style={rectangle, draw=green!60!black, fill=green!5, very thick, minimum width=3.2cm, minimum height=1.1cm, text centered, rounded corners, font=\small\bfseries},
+    hw/.style={rectangle, draw=red!60!black, fill=red!5, very thick, minimum width=3.0cm, minimum height=1.1cm, text centered, rounded corners, font=\small\bfseries},
+    arrow/.style={thick, -{Latex[length=2.5mm]}, draw=gray!80!black}
+]
+
+\node[block] (user) {Human Operator\\(Goal Definition)};
+\node[block, right=2.0cm of user] (agent) {Autonomous Agent\\(Cognitive Reasoning)};
+\node[bridge, below=1.8cm of agent] (bridge) {Policy Bridge\\(Enforcement \& Auth)};
+\node[hw, left=2.0cm of bridge] (pikvm) {PiKVM Appliance\\(Zero 2 W + CSI)};
+\node[hw, below=1.8cm of pikvm] (target) {Target Physical Host\\(Pre-OS / BIOS)};
+
+\draw[arrow] (user) -- node[above, font=\footnotesize] {High-Level Task} (agent);
+\draw[arrow] (agent) -- node[right, font=\footnotesize] {MCP Tool Calls (JSON-RPC)} (bridge);
+\draw[arrow] (bridge) -- node[above, font=\footnotesize] {Validated Proxy HTTP} (pikvm);
+\draw[arrow] (pikvm) -- node[left, font=\footnotesize] {USB HID / Power} (target);
+\draw[arrow] (target) -- node[right, font=\footnotesize] {Raw HDMI Output} (pikvm);
+\draw[arrow] (pikvm) -- node[below, font=\footnotesize] {MJPEG / OCR Buffer} (bridge);
+\draw[arrow] (bridge) -- node[left, font=\footnotesize] {Perception Result} (agent);
+
+\end{tikzpicture}
+\caption{System Interaction and Information Flow Diagram}
+\label{fig:use_case_flow}
+\end{figure}

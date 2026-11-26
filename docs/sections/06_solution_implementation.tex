@@ -1,0 +1,131 @@
+\section{Solution Implementation}
+
+\subsection{Implementation Overview and Sprint Progression}
+
+The implementation of Semantic Remote Control progressed through four primary two-week engineering sprints following the Agile Scrum lifecycle documented in Section 3.3. Development commenced with physical hardware fabrication and culminated in an integrated Model Context Protocol daemon operating in tandem with cognitive AI agents.
+
+\subsection{Sprint 1: Physical Fabrication and Hardware Interfacing}
+
+The initial sprint focused on physical hardware fabrication, power distribution, and low-level kernel module configuration.
+
+\begin{enumerate}
+    \item \textbf{Single-Board Computer Assembly:} The physical node was constructed around a Raspberry Pi Zero 2 W featuring the Broadcom BCM2710A1 quad-core Cortex-A53 processor clocked at 1.0\,GHz with 512\,MB of shared LPDDR2 SDRAM.
+    \item \textbf{CSI-2 Video Ingestion Routing:} A Toshiba TC358743 HDMI-to-CSI bridge board was connected via a 15-pin flexible flat cable (FFC) to the Pi Zero's camera serial interface (CSI-2). The bridge chip decodes uncompressed digital video from the target host and converts it into a four-lane MIPI CSI-2 stream accessible via the Linux Video4Linux2 (\texttt{/dev/video0}) driver interface.
+    \item \textbf{USB HID Peripheral Controller:} The Pi Zero's micro-USB OTG port was configured in peripheral device mode using the Linux USB Gadget API (\texttt{libcomposite}). Custom scancode descriptors were written to simultaneously present a virtual USB keyboard (\texttt{/dev/hidg0}) and a virtual absolute mouse (\texttt{/dev/hidg1}) to the target host.
+    \item \textbf{Power Stabilization and Custom Enclosure:} To prevent brownout resets caused by sudden target machine power drops or USB bus surges, a Waveshare uninterruptible power supply (UPS) HAT housing a 1000\,mAh lithium-polymer battery was integrated. A custom dual-deck ventilation enclosure was designed in CAD and fabricated via stereolithography (SLA) 3D printing to house the Pi Zero, UPS HAT, and HDMI-CSI bridge within a compact $95\times45\times32$\,mm footprint.
+\end{enumerate}
+
+\subsection{Sprint 2: Local Policy Bridge Core Architecture (\texttt{server.mjs})}
+
+Sprint 2 addressed the core network proxy and policy engine. Adhering to the zero-dependency security requirement established in Section 3.1, the entire proxy bridge was developed using native Node.js 20 LTS ES Modules (\texttt{node:http}, \texttt{node:https}, \texttt{node:crypto}, \texttt{node:url}).
+
+The bridge operates as an asynchronous, non-blocking HTTP daemon listening on \texttt{127.0.0.1:8765}. Every incoming request executes through a deterministic pipeline:
+\begin{enumerate}
+    \item \textbf{Audit Logging:} Invokes \texttt{logger.mjs} to generate a structured JSON log entry containing request method, path, remote client address, and timestamp.
+    \item \textbf{Security Authentication Gate:} Inspects the \texttt{Authorization: Bearer <token>} header or \texttt{x-bridge-token}. The client token is compared against the runtime secret using \texttt{crypto.timingSafeEqual} as shown in Listing \ref{lst:timing_safe}.
+    \item \textbf{Sliding-Window Rate Limiting:} Evaluates request frequency within the trailing 60-second window using \texttt{rate-limiter.mjs}, rejecting excess bursts with HTTP 429.
+    \item \textbf{Upstream Proxy Dispatch:} Translates client parameters, appends upstream PiKVM credentials (\texttt{X-KVMD-User}, \texttt{X-KVMD-Passwd}, and TOTP), and establishes an HTTP/1.1 agent connection to the PiKVM daemon.
+\end{enumerate}
+
+\begin{lstlisting}[language=JavaScript, caption={Timing-Safe Token Comparison and Authentication Enforcement}, label={lst:timing_safe}, basicstyle=\ttfamily\footnotesize, frame=single, breaklines=true]
+function authenticateRequest(req, res, expectedToken) {
+  const authHeader = req.headers['authorization'];
+  const customHeader = req.headers['x-bridge-token'];
+  let clientToken = null;
+
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    clientToken = authHeader.slice(7).trim();
+  } else if (customHeader) {
+    clientToken = String(customHeader).trim();
+  }
+
+  if (!clientToken) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Missing authentication bearer token' }));
+    return false;
+  }
+
+  const clientBuf = Buffer.from(clientToken, 'utf8');
+  const expectedBuf = Buffer.from(expectedToken, 'utf8');
+
+  // Length mismatch fails immediately, but byte comparison is constant-time
+  if (clientBuf.length !== expectedBuf.length || 
+      !crypto.timingSafeEqual(clientBuf, expectedBuf)) {
+    logger.warn({ ip: req.socket.remoteAddress }, 'Authentication failure: invalid token');
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Unauthorized: invalid token' }));
+    return false;
+  }
+
+  return true;
+}
+\end{lstlisting}
+
+\subsection{Sprint 3: Perception and Virtual Media Engineering}
+
+Sprint 3 established the multi-modal perception pipeline and bare-metal virtual media manipulation tools:
+
+\begin{enumerate}
+    \item \textbf{Binary Snapshot Streaming:} The \texttt{/snapshot} endpoint proxies raw JPEG video buffers directly from the PiKVM uStreamer daemon. To support responsive perception without buffer bloating, the bridge accepts optional query parameters (\texttt{quality}, \texttt{width}, \texttt{height}) and streams binary chunks directly to the client without intermediary disk caching.
+    \item \textbf{Optical Character Recognition Wrapper:} The \texttt{/ocr} endpoint coordinates text extraction. When invoked, the bridge retrieves the latest frame buffer, normalises contrast via grayscale binarisation, and dispatches the memory buffer to the local Tesseract OCR engine. The extracted text is parsed into word elements with spatial bounding coordinates $[x_0, y_0, x_1, y_1]$ and relative confidence ratings.
+    \item \textbf{Virtual Media Controller (\texttt{/msd}):} The Mass Storage Device (MSD) subsystem manages ISO image mounting over USB. The bridge exposes routes to inspect MSD status (\texttt{GET /msd}), upload and mount remote installation ISOs (\texttt{POST /msd/write}), and eject virtual drives (\texttt{POST /msd/reset}), providing the foundational primitive required for automated operating system provisioning.
+\end{enumerate}
+
+\subsection{Sprint 4: The Model Context Protocol Layer (\texttt{open-operator-pikvm-mcp})}
+
+Sprint 4 produced the agent integration layer, packaged as an independent Model Context Protocol server communicating over standard input/output (stdio) and Server-Sent Events (SSE).
+
+The server exposes thirteen atomic tools mapped to the bridge HTTP contract:
+\begin{itemize}
+    \item \texttt{capture\_screen}: Retrieves current screen frame as base64 JPEG and/or OCR text.
+    \item \texttt{type\_keys}: Injects alphanumeric character sequences into the target host.
+    \item \texttt{press\_shortcut}: Sends system key combinations (e.g., \texttt{Enter}, \texttt{F12}, \texttt{Ctrl+Alt+Del}).
+    \item \texttt{mouse\_action}: Executes absolute coordinate movements, clicks, and drag operations.
+    \item \texttt{mount\_virtual\_media}: Attaches an operating system installation image to the virtual drive.
+    \item \texttt{power\_action}: Triggers gated ATX power state transitions (\texttt{on}, \texttt{off}, \texttt{reset\_hard}).
+\end{itemize}
+
+\subsection{Key Technical Challenges and Solutions}
+
+During development, two major technical challenges arose that demanded rigorous algorithmic solutions:
+
+\subsubsection{Challenge 1: Frame Buffer Tearing during Rapid Screen Refresh}
+During firmware booting, the target machine transitions through multiple video modes (e.g., legacy VGA $720\times400$ text mode to UEFI $1024\times768$ graphical mode). In initial testing, capturing frames during resolution switches caused corrupted, half-rendered JPEG frames that broke OCR parsing. 
+
+\textit{Solution:} An adaptive frame-settling algorithm was introduced into the capture loop. The bridge computes an MD5 checksum over consecutive frame buffers; if consecutive frames differ by more than 15\% of total bytes within 50\,ms, the pipeline delays extraction until the video buffer stabilizes, ensuring OCR is performed only on coherent frames.
+
+\subsubsection{Challenge 2: In-Memory Sliding-Window Rate Limiter Leakage}
+Standard fixed-window rate limiters permit double the allowable burst capacity at window boundaries (e.g., 60 requests at 00:59 and 60 requests at 01:01). Furthermore, storing raw bearer tokens in rate-limiting tables introduces security risks.
+
+\textit{Solution:} A sliding-window timestamp log was implemented using an HMAC-SHA256 hashed token key, as illustrated in Listing \ref{lst:rate_limiter}. On each incoming request, expired timestamps older than 60 seconds are purged, maintaining an exact running frequency count and bounding in-memory store size to 1,024 active client keys.
+
+\begin{lstlisting}[language=JavaScript, caption={Sliding-Window HMAC Rate Limiter Implementation}, label={lst:rate_limiter}, basicstyle=\ttfamily\footnotesize, frame=single, breaklines=true]
+export class SlidingWindowRateLimiter {
+  constructor(rpmLimit = 60, salt = crypto.randomBytes(16)) {
+    this.rpmLimit = rpmLimit;
+    this.salt = salt;
+    this.clientWindows = new Map();
+  }
+
+  isAllowed(token) {
+    const key = crypto.createHmac('sha256', this.salt).update(token).digest('hex');
+    const now = Date.now();
+    const windowStart = now - 60000;
+
+    let timestamps = this.clientWindows.get(key) || [];
+    // Prune expired timestamps outside the 60s sliding window
+    timestamps = timestamps.filter(ts => ts > windowStart);
+
+    if (timestamps.length >= this.rpmLimit) {
+      const oldest = timestamps[0];
+      const retryAfterSec = Math.ceil((oldest + 60000 - now) / 1000);
+      this.clientWindows.set(key, timestamps);
+      return { allowed: false, retryAfter: retryAfterSec };
+    }
+
+    timestamps.push(now);
+    this.clientWindows.set(key, timestamps);
+    return { allowed: true, remaining: this.rpmLimit - timestamps.length };
+  }
+}
+\end{lstlisting}

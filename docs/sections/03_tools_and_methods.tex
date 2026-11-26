@@ -1,0 +1,96 @@
+\section{Tools and Methods}
+
+\subsection{Rationale for Technical Tools Selected}
+
+The engineering of an out-of-band AI control system requires a careful synthesis of physical hardware components and software engineering frameworks. Every technical selection was made against strict criteria of cost-efficiency, operational security, dependency minimalism, and standards compliance. Table \ref{tab:tools_rationale} outlines the core technologies selected alongside the alternative solutions considered and rejected during architectural planning.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Technical Tool Selection and Rationale against Alternatives}
+\label{tab:tools_rationale}
+\begin{tabularx}{\textwidth}{p{3.0cm}p{3.2cm}p{3.8cm}p{4.2cm}}
+\toprule
+\textbf{Component Layer} & \textbf{Selected Technology} & \textbf{Alternatives Rejected} & \textbf{Technical Justification} \\
+\midrule
+Single-Board Hardware & Raspberry Pi Zero 2 W (RP3A0 SiP, 64-bit quad-core ARM) & Raspberry Pi 4 Model B, Intel NUC, custom x86 SBC & Extreme low power consumption (under 2.5\,W), minimal thermal footprint, native USB OTG peripheral support, low cost (\textless\pounds18). \\
+\addlinespace
+Video Ingestion Hardware & Toshiba TC358743 HDMI-to-CSI bridge module & USB UVC Video Grabbers (MacroSilicon MS2109) & Zero USB bus contention; hardware direct memory access (DMA) video streaming via MIPI-CSI2 lane; sub-100\,ms MJPEG latency. \\
+\addlinespace
+Bridge Runtime Environment & Node.js 20 LTS (Native ES Modules, zero external packages) & Python (Flask/FastAPI), Go (Gin/Fiber), Rust (Actix-web) & Zero third-party supply-chain dependencies; native \texttt{node:http}, \texttt{node:crypto}, and \texttt{node:fs}; built-in timing-safe byte comparison; rapid event loop. \\
+\addlinespace
+Agent Integration Protocol & Model Context Protocol (MCP) by Anthropic & Custom REST API, WebSockets, OpenAI Function Calling & Vendor-agnostic open standard; native bidirectional JSON-RPC; direct compatibility with Claude Desktop, Cursor, OpenHands. \\
+\addlinespace
+Perception Engine & Tesseract OCR v5 + Canvas Bounding Binarisation & Remote Multimodal Vision APIs (GPT-4V, Claude 3.5 Sonnet) & Local on-device execution; zero per-token inference cost; deterministic coordinate mapping; sub-300\,ms terminal text parsing. \\
+\addlinespace
+Containerization & Docker \& Docker Compose v2 & Bare-metal systemd services, Podman & Hermetic reproducibility across test and production nodes; isolated environment variables; simplified deployment of mock servers. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The decision to implement the local proxy bridge (\texttt{pikvm-agent-bridge}) using native Node.js without third-party npm dependencies is of particular architectural importance. In security-sensitive infrastructure, npm dependency graphs represent a prolific vector for supply-chain attacks and arbitrary code execution. Utilizing exclusively built-in standard library primitives (\texttt{node:crypto}, \texttt{node:http}, \texttt{node:buffer}) guarantees that the core trust mediation layer is fully auditable, light-weight, and resilient to third-party deprecation.
+
+\subsection{Rationale for Research and Engineering Methods}
+
+This study employs the \textit{Design Science Research} (DSR) methodology formalised by Hevner et al. \cite{hevner2004design}. DSR is specifically tailored for engineering and computer science disciplines where the research contribution is an innovative artefact designed to solve an identified problem. The investigation progressed through the canonical DSR cycles:
+
+\begin{enumerate}
+    \item \textbf{Relevance Cycle:} Identifying operational pain points in sub-OS server administration through discussions with enterprise infrastructure practitioners and literature analysis of out-of-band management vulnerabilities.
+    \item \textbf{Design Cycle:} Iterative construction and refinement of the physical hardware assembly, the zero-trust bridge proxy, and the Model Context Protocol tool interface.
+    \item \textbf{Rigor Cycle:} Grounding the system in established computer science theory—such as Saltzer and Schroeder's least-privilege security principles \cite{saltzer1975protection}, Kephart's autonomic control loops \cite{kephart2003autonomic}, and standard networking RFC specifications (RFC 1918, RFC 6750, RFC 6238).
+\end{enumerate}
+
+Complementing DSR, software components were engineered using \textit{Test-Driven Development} (TDD). Before implementing production proxy routes, an in-process mock PiKVM daemon was constructed (\texttt{test/server.test.mjs}) to simulate upstream HTTP/HTTPS responses, authentication handshakes, rate-limiting violations, and binary frame captures. This ensured that all edge cases were verified in an executable, automated manner prior to hardware coupling.
+
+\subsection{Project Management and Product Lifecycle}
+
+The project was managed using an adapted \textit{Agile Scrum} framework \cite{schwaber2020scrum}, organized into two-week sprints. Given the individual nature of an undergraduate Final Year Project, the researcher fulfilled both Scrum Master and Developer roles, with the academic supervisor acting as the Product Owner during fortnightly supervision checkpoints.
+
+Project tracking was conducted using a cloud-hosted \textit{GitHub Projects} board comprising four operational columns: \textit{Backlog}, \textit{Sprint Ready}, \textit{In Progress}, and \textit{Completed/Verified}. Each issue represented a specific deliverable or bug fix linked to explicit Git feature branches. The project development lifecycle was partitioned into five sequential milestones:
+
+\begin{itemize}
+    \item \textbf{Milestone 1 (Sprints 1--2):} Hardware prototyping, 3D enclosure printing, PiKVM operating system deployment, and baseline CSI video ingestion validation.
+    \item \textbf{Milestone 2 (Sprints 3--4):} Bridge architecture implementation, security policy enforcement (timing-safe authentication, RFC 1918 check), and in-process mock testing.
+    \item \textbf{Milestone 3 (Sprints 5--6):} Development of the Model Context Protocol server, atomic tool mapping, and local Tesseract OCR perception loop.
+    \item \textbf{Milestone 4 (Sprints 7--8):} End-to-end integration with LLM client agents, bare-metal provisioning trial runs, and empirical benchmarking.
+    \item \textbf{Milestone 5 (Sprints 9--10):} Performance profiling, Think-Aloud usability testing, formal academic reporting, and thesis compilation.
+\end{itemize}
+
+\subsection{Legal, Ethical, Social, and Professional Issues}
+
+The deployment of autonomous agents equipped with hardware-level control surfaces introduces profound legal, ethical, and professional obligations. This project was conducted in strict adherence to the \textit{British Computer Society (BCS) Code of Conduct} \cite{bcs2022code} and UK legislation:
+
+\begin{enumerate}
+    \item \textbf{The Computer Misuse Act 1990:} Section 1 and Section 3 of the Computer Misuse Act criminalise unauthorised access and unauthorised acts with intent to impair computer operations. Because Semantic Remote Control possesses raw keystroke injection and power-cycling capabilities, the system was evaluated strictly within isolated, private laboratory networks owned by the researcher and LabXIII Ltd. The software explicitly implements private IP address validation (\texttt{PIKVM\_ALLOW\_PUBLIC\_HOST=false} by default), actively preventing accidental or rogue connections to public-facing systems.
+    \item \textbf{Data Protection Act 2018 and UK GDPR \cite{ukgdpr2018}:} System consoles frequently display personally identifiable information (PII), system passwords, or confidential user activity. To uphold data minimization and privacy-by-design principles, the bridge operates entirely in-memory: video frames and OCR text buffers are never written to permanent disk storage, and logs only record cryptographically hashed authentication tokens and sanitized route invocations.
+    \item \textbf{Dual-Use and AI Safety Considerations:} The dual-use danger of an automated hardware control tool is the potential for automated malware propagation or unauthorized physical manipulation (e.g., modifying BIOS passwords to brick hardware). In accordance with the BCS obligation to promote public safety and security, the system enforces defence-in-depth: ATX power cycling is strictly gated behind an explicit environment toggle (\texttt{PIKVM\_ALLOW\_POWER=false} by default), token-bucket rate limiters prevent denial-of-service keystroke flooding, and full audit provenance is recorded for every agent action.
+    \item \textbf{Ethical Clearance:} Formal ethical approval was obtained through the University of Roehampton Department of Computer Science Ethics Committee prior to commencing system testing (Ethics Clearance Form attached in Appendix A).
+\end{enumerate}
+
+\subsection{Project Risk Register}
+
+Proactive risk management is essential to prevent project failure, hardware destruction, or academic non-completion. Table \ref{tab:risk_register} details the formal Risk Register maintained throughout the project, scoring risks on a $5\times5$ Likelihood ($\mathcal{L}$) versus Severity ($\mathcal{S}$) matrix (Total Risk Score $\mathcal{R} = \mathcal{L} \times \mathcal{S}$).
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Comprehensive Project Risk Register and Mitigation Strategies}
+\label{tab:risk_register}
+\begin{tabularx}{\textwidth}{p{1.2cm}p{3.0cm}cccp{5.5cm}}
+\toprule
+\textbf{ID} & \textbf{Risk Description} & \textbf{$\mathcal{L}$} & \textbf{$\mathcal{S}$} & \textbf{$\mathcal{R}$} & \textbf{Proactive Mitigation Strategy} \\
+\midrule
+R1 & Hardware component failure (CSI ribbon tear, Pi Zero brownout). & 2 & 4 & 8 & Maintained secondary redundant hardware kits; incorporated a dedicated Waveshare UPS HAT to buffer power fluctuations. \\
+\addlinespace
+R2 & Remote host bricking via corrupted BIOS flashing or power-cuts. & 1 & 5 & 5 & Hardened software power gate (\texttt{PIKVM\_ALLOW\_POWER}); restricted testing to virtualized hardware and non-critical laboratory testbeds. \\
+\addlinespace
+R3 & Upstream PiKVM API breaking changes during development. & 2 & 3 & 6 & Decoupled the architecture using an independent local proxy bridge; pinned the PiKVM OS image version to a stable release build. \\
+\addlinespace
+R4 & Inability of local OCR to parse low-resolution legacy terminal text. & 3 & 3 & 9 & Implemented multi-threshold binarisation algorithms and established a fallback visual snapshot endpoint for multimodal inspection. \\
+\addlinespace
+R5 & Agent hallucination issuing destructive shell or disk commands. & 4 & 2 & 8 & Applied strict rate-limiting; forced read-only confirmation prompts before disk formatting actions during agent planning phases. \\
+\addlinespace
+R6 & Project timeline slippage across software and hardware milestones. & 2 & 4 & 8 & Adopted 2-week Agile sprints with fortnightly supervisor reviews; maintained a prioritized MoSCoW feature backlog. \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -1,0 +1,106 @@
+\section{Background and Context}
+
+\subsection{Domain Background}
+
+Modern computer architecture is structured into strict hierarchical abstraction layers designed to isolate system components and enforce security domains. In standard x86 and ARM processor topologies, execution rings dictate privilege levels, ranging from Ring 3 (user-space applications) and Ring 0 (the operating system kernel) down to Ring -1 (hardware hypervisors) and Ring -2 (System Management Mode and firmware) \cite{nist2018bios}. Nearly all software automation frameworks and AI agent integrations reside entirely within Ring 3 or depend on Ring 0 services to expose communication sockets, process tables, and network device drivers. When an incident compromises the operating system kernel, damages the boot partition, or traps the system within firmware initialization (UEFI/BIOS), all user-space software tools cease to execute.
+
+To manage hardware when the primary operating system is unreachable, enterprise server architectures utilise out-of-band (OOB) management infrastructure, predominantly centred around Baseboard Management Controllers (BMCs) implementing the Intelligent Platform Management Interface (IPMI) or Redfish standards \cite{bonaconsa2019bmc}. BMCs are dedicated microcontrollers hosted on the motherboard that maintain independent power, network, and system buses, allowing remote administrators to power-cycle hosts and redirect console output. However, enterprise BMCs suffer from substantial architectural constraints: they are expensive, tied to proprietary server motherboards, notoriously vulnerable to remote code execution and credential leakage \cite{cui2019bmc}, and unsupported on commodity consumer, desktop, and edge computing platforms.
+
+In recent years, open-source hardware initiatives have addressed this gap by developing standalone, external KVM-over-IP (Keyboard, Video, Mouse over Internet Protocol) appliances. Platforms such as PiKVM \cite{pikvm2024docs} leverage commodity single-board computers—such as the Raspberry Pi Zero 2 W or Raspberry Pi 4—coupled with dedicated HDMI-to-CSI bridge chips and USB On-The-Go (OTG) peripheral controllers. By tapping directly into the external video output and USB input ports of any target computer, a single-board KVM operates completely out-of-band, requiring no client-side software, drivers, or kernel modifications. 
+
+Despite these hardware capabilities, existing KVM solutions are designed exclusively as manual teleoperation tools for human operators interacting through visual web browsers. The emergence of autonomous artificial intelligence systems presents both the demand and the opportunity to transform these manual teleoperation mechanisms into programmatic, agent-accessible control planes.
+
+\subsection{Summary of Relevant Published Work (Literature Review)}
+
+To establish the academic and engineering foundations of Semantic Remote Control, this section synthesises recent literature across four intersecting domains: autonomous foundation agents and tool use, visual perception and UI grounding, out-of-band hardware security, and autonomic self-healing systems.
+
+\subsubsection{Autonomous Agents and Tool Use in Foundation Models}
+
+The paradigm of applying Large Language Models (LLMs) to complex computational tasks has shifted fundamentally from static sequence-to-sequence completion to dynamic tool augmentation \cite{mialon2023augmented}. Schick et al. demonstrated in \textit{Toolformer} \cite{schick2023toolformer} that language models can self-supervisedly learn to invoke discrete external APIs—such as calculators, translation engines, and Wikipedia search—inserting functional calls within natural language generations. This concept was formalised into cognitive execution loops by Yao et al. with the \textit{ReAct} (Reasoning and Acting) framework \cite{yao2023react}, which interleaves internal reasoning traces with external action calls, drastically reducing error propagation and hallucination in multi-step problem solving. 
+
+Qin et al. \cite{qin2023tool} further expanded this into generalised tool learning, observing that foundation models act effectively as cognitive controllers when supplied with well-defined interface schemas. Patil et al. introduced \textit{Gorilla} \cite{patil2023gorilla}, demonstrating that fine-tuned models can accurately generate structured API requests across thousands of heterogeneous REST endpoints. 
+
+A critical inflection occurred in late 2024 with the introduction of the \textit{Model Context Protocol} (MCP) by Anthropic \cite{anthropic2024mcp}. Unlike bespoke API integrations, MCP provides an open, bidirectional JSON-RPC specification that standardises how an LLM client discovers and executes capabilities (tools) across external host environments. However, throughout this body of literature, an implicit assumption remains unchallenged: all tools and environments are assumed to be accessible via network APIs or software-defined runtime environments. The literature provides no mechanism for an agent to intervene when the underlying operating system or API runtime is absent.
+
+\subsubsection{Visual Perception and User Interface Grounding}
+
+Because pre-OS environments lack structured text APIs or accessibility object trees (such as the DOM in web browsers), an autonomous agent must rely on visual perception to infer state. Early web-agent research, including \textit{WebGPT} \cite{nakano2022webgpt} and \textit{Mind2Web} \cite{deng2023mind2web}, demonstrated that agents could navigate complex graphical spaces. However, these systems relied heavily on underlying HTML DOM hierarchies rather than pure pixel interpretation.
+
+To address environments where internal text streams are unavailable, computer vision techniques and multimodal foundation models have been applied to user interfaces. Xie et al. introduced \textit{OSWorld} \cite{xie2024osworld}, benchmarking multimodal agents across desktop operating system environments (Ubuntu, Windows, macOS). While OSWorld highlighted the promise of multimodal vision models in GUI navigation, it also demonstrated substantial challenges: frontier models (such as GPT-4V \cite{openai2023gpt4}) exhibit significant latency (often exceeding 3 to 5 seconds per inference) and display inconsistent token grounding when locating small text elements or legacy terminal prompts. 
+
+Consequently, traditional Optical Character Recognition (OCR) remains a critical, deterministic component for computer-screen perception. Smith's seminal work on the \textit{Tesseract OCR} engine \cite{smith2007tesseract} established that page segmentation and adaptive binarisation could extract textual coordinates from low-resolution graphical matrices with sub-second latency. In an out-of-band administration setting, leveraging local OCR for terminal state detection provides a high-throughput, low-latency perceptual baseline that avoids the latency overhead and API cost of continuous video streaming to remote vision models.
+
+\subsubsection{Out-of-Band Remote Management and Hardware Security}
+
+Operating below the operating system boundary exposes severe security considerations that have been extensively documented in hardware security literature. Bonaconsa et al. \cite{bonaconsa2019bmc} performed a comprehensive security analysis of Baseboard Management Controllers across major enterprise vendors, identifying critical design flaws including unauthenticated IPMI Cipher 0 access, hardcoded cryptographic keys, and vulnerable web interfaces. Cui et al. \cite{cui2019bmc} proved that persistent firmware modifications in cloud BMCs could allow adversaries to retain control across operating system re-installations, effectively subverting all host-level security controls.
+
+Furthermore, air-gapped systems—long considered the gold standard for high-assurance isolation—face sophisticated covert-channel threats. Guri et al. \cite{guri2015bitwhisper} demonstrated in \textit{BitWhisper} that thermal manipulations between adjacent machines can bridge air gaps without physical cabling. In out-of-band architectures, the single-board computer running the KVM interface becomes a vital trust boundary. If an autonomous agent is granted unrestricted access to physical keystroke injection and power switches, vulnerabilities in the agent could lead to catastrophic physical outcomes, such as unrecoverable BIOS wiping or continuous power cycling. 
+
+Saltzer and Schroeder's foundational principles of information protection \cite{saltzer1975protection}—particularly the principles of \textit{Least Privilege}, \textit{Economy of Mechanism}, and \textit{Complete Mediation}—are paramount in this domain. An agentic control architecture must ensure that upstream hardware credentials remain strictly segregated from the reasoning engine, and that physical power actions are mediated by deterministic, verifiable policy gates.
+
+\subsubsection{Autonomic Computing and Self-Healing Systems}
+
+The overarching vision of autonomous infrastructure management was established by Kephart and Chess in their landmark treatise on \textit{Autonomic Computing} \cite{kephart2003autonomic}. They proposed the MAPE-K loop (Monitor, Analyse, Plan, Execute over a Knowledge base) as the architectural blueprint for self-configuring, self-healing, self-optimising, and self-protecting systems. 
+
+While autonomic computing principles have been successfully realised in cloud-native platforms (e.g., Kubernetes horizontal pod autoscaling and automated container restarts), they have failed to penetrate bare-metal hardware. Container orchestrators can destroy and recreate failed pods, but they cannot rescue the physical server beneath them when kernel panics occur. By bridging modern cognitive agent architectures with hardware KVM peripherals, Semantic Remote Control operationalises the MAPE-K feedback loop at the bare-metal layer: the agent \textit{Monitors} raw video frames, \textit{Analyses} them via OCR and semantic reasoning, \textit{Plans} recovery actions, and \textit{Executes} physical HID and power commands.
+
+\subsubsection{Synthesis and Literature Comparison}
+
+Table \ref{tab:literature_synthesis} summarizes the principal contributions, strengths, and limitations of the reviewed literature, illustrating how the Semantic Remote Control framework synthesises these paradigms while addressing critical unaddressed gaps.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Synthesis of Literature in Autonomous Systems, Perception, and Remote Management}
+\label{tab:literature_synthesis}
+\begin{tabularx}{\textwidth}{p{3.2cm}p{3.2cm}p{3.8cm}p{4.2cm}}
+\toprule
+\textbf{Literature Domain} & \textbf{Key References} & \textbf{Strengths \& Capabilities} & \textbf{Limitations \& Research Gap} \\
+\midrule
+Autonomous Agents \& Tool Use & Toolformer \cite{schick2023toolformer}, ReAct \cite{yao2023react}, Gorilla \cite{patil2023gorilla}, MCP \cite{anthropic2024mcp} & Structured reasoning, dynamic API tool calling, standard JSON-RPC integration schemas. & Assumes operational OS and active network connectivity; zero capability in pre-boot/offline states. \\
+\addlinespace
+GUI \& Visual Perception & Mind2Web \cite{deng2023mind2web}, OSWorld \cite{xie2024osworld}, Tesseract \cite{smith2007tesseract} & Visual interface navigation, coordinate grounding, local low-latency character extraction. & Relies on software DOM trees or exhibits high latency/cost with multimodal vision models on console text. \\
+\addlinespace
+Out-of-Band Hardware & BMC Security \cite{bonaconsa2019bmc}, IPMI Flaws \cite{cui2019bmc}, PiKVM \cite{pikvm2024docs} & Out-of-band video capture, direct USB HID emulation, vendor-agnostic hardware control. & Designed solely for human teleoperation via web UI; lacks agent-native APIs; severe BMC security vulnerabilities. \\
+\addlinespace
+Autonomic Computing & Kephart \& Chess \cite{kephart2003autonomic}, Saltzer \& Schroeder \cite{saltzer1975protection} & Formal MAPE-K control loop, principles of least privilege and complete mediation. & Successfully applied to cloud/containers, but completely absent at physical sub-OS bare-metal layer. \\
+\addlinespace
+\textbf{Semantic Remote Control (This Work)} & \textbf{SRC Framework} & \textbf{Bridges MCP agent tools with physical KVM; zero-trust policy proxy; pre-OS autonomy.} & \textbf{Resolves the sub-OS agent gap by combining local OCR, zero-dependency proxying, and safe power gating.} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Competitor Analysis and Related Work}
+
+To evaluate the engineering position of Semantic Remote Control, it is necessary to examine comparable technological artefacts currently deployed in industry and research. Four primary categories of systems exist:
+
+\begin{enumerate}
+    \item \textbf{Native PiKVM Web Interface:} The standard PiKVM platform provides an exceptional, low-latency WebRTC video stream and WebSocket-driven HID controller for human users \cite{pikvm2024docs}. However, it provides no autonomous reasoning capability, exposes raw system credentials directly to clients, and lacks structured, high-level tool abstractions designed for LLM context windows.
+    \item \textbf{Enterprise Baseboard Management Controllers (Dell iDRAC, HPE iLO):} Enterprise server motherboards include integrated BMCs supporting Redfish APIs and virtual console redirects. While highly integrated, they require proprietary server hardware, cost thousands of pounds per node, cannot be retrofitted to edge single-board computers or legacy systems, and possess a well-documented history of critical security vulnerabilities \cite{bonaconsa2019bmc}.
+    \item \textbf{Software-Bound Agent Frameworks (Anthropic Computer Use, OSWorld, AutoGPT):} Recently released software agent frameworks enable models to control operating systems via mouse and keyboard clicks \cite{xie2024osworld}. However, these tools operate strictly inside a running desktop environment via operating system display servers (X11/Wayland) and Python OS libraries. If the computer is powered off, rebooting, in the BIOS, or network-disconnected, these frameworks cannot function.
+    \item \textbf{Traditional Automation Scripts (Expect, IPMItool):} Traditional systems engineering utilizes shell scripts and Expect routines to automate console text. While functional for known, static strings, they are extremely brittle: any unexpected error, altered menu index, or dynamic prompt causes immediate script failure, lacking the semantic reasoning required to adapt to novel failure states.
+\end{enumerate}
+
+Table \ref{tab:competitor_analysis} provides a systematic comparative analysis across six critical technical criteria.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Systematic Competitor Analysis Matrix}
+\label{tab:competitor_analysis}
+\begin{tabularx}{\textwidth}{lccccc}
+\toprule
+\textbf{Evaluation Dimension} & \textbf{PiKVM WebUI} & \textbf{Enterprise BMC} & \textbf{Software Agents} & \textbf{Expect/IPMI} & \textbf{SRC (This Work)} \\
+\midrule
+Out-of-Band (Pre-OS) & \textbf{Yes} & \textbf{Yes} & No & \textbf{Yes} & \textbf{Yes} \\
+Hardware Agnostic & \textbf{Yes} & No & \textbf{Yes} & No & \textbf{Yes} \\
+Autonomous AI Reasoning & No & No & \textbf{Yes} & No & \textbf{Yes} \\
+Standard MCP Tool Interface & No & No & Partial & No & \textbf{Yes} \\
+Hardware Credential Isolation & No & Partial & N/A & No & \textbf{Yes} \\
+Hardware Cost per Node & Low (\textless\pounds100) & High (\textgreater\pounds1,500) & Zero & High & Low (\textless\pounds100) \\
+Resilience to Unexpected Prompts & Low (Manual) & Low (Manual) & Medium & Extremely Low & \textbf{High (Adaptive)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+As demonstrated in Table \ref{tab:competitor_analysis}, Semantic Remote Control occupies a unique position: it combines the low-cost, vendor-agnostic physical out-of-band capabilities of single-board KVMs with the semantic reasoning of modern MCP-enabled foundation models, while enforcing an isolated security architecture that existing platforms lack.

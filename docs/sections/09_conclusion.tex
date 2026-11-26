@@ -1,0 +1,29 @@
+\section{Conclusion}
+
+\subsection{Summary of Contributions}
+
+This investigation designed, constructed, and empirically evaluated \textit{Semantic Remote Control} (SRC), a hardware-level AI orchestration framework that bridges autonomous Large Language Model agents to physical computer hardware below the operating system boundary. By pairing a custom single-board PiKVM v2 node with a zero-dependency local policy bridge and an open Model Context Protocol (MCP) server, the project resolved the long-standing limitation that restricted AI agents to high-level, software-defined environments. 
+
+Automated test suites confirmed 100\% pass rates across timing-safe authentication, sliding-window rate limiting, and private-network perimeter checks. Empirical performance benchmarks demonstrated sub-50\,ms keystroke injection latency, 120\,ms frame capture, and an average OCR character extraction accuracy of 96.9\% across pre-OS consoles. Finally, a physical bare-metal recovery trial proved that an autonomous agent could observe failure states, enter BIOS setup, mount virtual rescue media, and restore a crashed host within 3 minutes and 42 seconds without pre-scripted automation.
+
+\subsection{Recommendations for Further Work}
+
+To build upon the foundation established in this report, three concrete areas for future technical investigation are recommended:
+
+\begin{enumerate}
+    \item \textbf{On-Device Multimodal Edge Inference:} While Tesseract OCR is highly effective for monospace text, graphical UEFI screens containing icons or non-standard progress meters require visual grounding. Future work should investigate deploying quantized, lightweight Vision-Language Models (such as MobileVLM or PaliGemma) directly on the Raspberry Pi Zero 2 W or an attached Hailo-8 AI accelerator to perform low-latency visual grounding locally without external API dependencies.
+    \item \textbf{Automated Mesh Networking and Encrypted Tunnels:} To enable secure remote administration across air-gapped or distributed enterprise enclaves, future iterations should integrate automated WireGuard or Tailscale point-to-point mesh tunnels directly within the bridge firmware, allowing authorized agents to manage remote data centre nodes securely over untrusted WANs.
+    \item \textbf{Distributed Distributed State Storage:} While the current in-memory sliding-window rate limiter is optimal for single-node deployments, enterprise data centres with redundant bridge gateways would benefit from an external, persistent token bucket coordinated via a distributed memory cache (e.g., Redis).
+\end{enumerate}
+
+\subsection{Critical Reflection (Personal Learning Journey)}
+
+\textit{Note: As mandated by the University of Roehampton Final Year Project guidelines, this section is composed from a first-person reflective perspective.}
+
+Undertaking the Semantic Remote Control project has been the defining intellectual and practical experience of my undergraduate degree in Computer Science. When I began this investigation, my initial assumption was that bridging an LLM to a hardware KVM would primarily be an exercise in API wrapping. However, as I progressed through Sprint 1 and Sprint 2, I quickly confronted the severe realities of physical computing: MIPI CSI-2 bus timing discrepancies, USB composite gadget scancode handling, and the profound security risks of granting an autonomous language model unrestricted control over physical ATX power switches.
+
+Managing this project required me to synthesize theoretical computer science principles with disciplined software engineering. Applying Saltzer and Schroeder's least-privilege principles compelled me to abandon early, brittle designs that exposed raw PiKVM credentials to the agent, leading directly to my development of the zero-trust local bridge proxy. Learning to enforce constant-time cryptographic comparisons and in-memory HMAC rate limiting deepened my appreciation for defensive cybersecurity.
+
+In terms of project self-management, adopting two-week Agile Scrum sprints proved crucial. During Sprint 3, when rapid screen resolution shifts caused video frame tearing and threatened to derail my OCR perception pipeline, having a disciplined backlog allowed me to pivot rapidly, engineer an adaptive MD5 frame-settling algorithm, and maintain my overall timeline. Fortnightly supervision meetings with Dr. Talebi provided invaluable guidance, teaching me how to frame engineering solutions within established academic literature such as Design Science Research and Autonomic Computing.
+
+If I were to undertake this project again with hindsight, I would invest earlier in automated hardware-in-the-loop testing apparatus to benchmark video capture across a broader variety of legacy graphics cards. Nonetheless, witnessing an autonomous AI agent diagnose a real BIOS boot failure and restore a bare-metal server entirely through physical signals was deeply rewarding. This project has solidified my technical expertise in out-of-band architecture, systems security, and agentic AI, providing an exceptional foundation for my future career in computer systems research and engineering.

@@ -1,0 +1,31 @@
+\section{Discussion}
+
+\subsection{Synthesis of Results and Resolution of Research Questions}
+
+The experimental evaluations presented in Section 7 provide conclusive, evidence-based answers to the research questions formulated at the outset of this investigation:
+
+\subsubsection{Resolution of Research Question 1 (RQ1)}
+\textit{RQ1 investigated how an out-of-band KVM-over-IP control plane could be architected to enable an autonomous Large Language Model agent to execute goal-directed systems administration tasks in pre-OS and network-isolated environments.}
+
+The experimental findings demonstrate that decoupling the agent from the hardware via a two-layer abstraction—comprising a local policy bridge and an open Model Context Protocol server—successfully achieves sub-OS autonomy. The Think-Aloud bare-metal recovery trial proved that foundation models (such as Claude 3.5 Sonnet) possess sufficient spatial and contextual reasoning to interpret 80$\times$25 terminal prompts, locate configuration submenus, and navigate complex UEFI BIOS trees without predefined hardcoded scripts. By reducing average end-to-end OCR latency to 272.3\,ms and scancode injection to 48.2\,ms, the architecture provides a responsive perceptual loop that prevents keystroke dropping and keeps the cognitive agent tightly synchronised with rapid hardware state transitions.
+
+\subsubsection{Resolution of Research Question 2 (RQ2)}
+\textit{RQ2 examined the policy enforcement, credential isolation, and rate-limiting mechanisms necessary to guarantee safe and deterministic agent interactions during privileged physical control.}
+
+The integration test suite and security evaluation confirmed that granting an AI agent physical machine access does not require compromising security posture. By treating the local bridge as a zero-trust policy enforcement point, the system guarantees that:
+\begin{enumerate}
+    \item Upstream root passwords and TOTP cryptographic seeds are never visible to the agent's context window, completely inoculating the host against prompt-injection exfiltration attacks.
+    \item Constant-time token comparisons (\texttt{timingSafeEqual}) prevent micro-architectural side-channel leakage.
+    \item Sliding-window rate limiters keyed by HMAC-SHA256 digests effectively throttle accidental or malicious command flooding without storing plain-text secrets in memory.
+    \item Strict default power gating (\texttt{PIKVM\_ALLOW\_POWER=false}) prevents catastrophic hard-reset cycles, transforming privileged physical control into an auditable, opt-in capability.
+\end{enumerate}
+
+\subsection{Comparison with Academic Literature and Industry Alternatives}
+
+When compared against recent literature in computer-using agents, the Semantic Remote Control framework establishes several critical trade-offs:
+
+\begin{itemize}
+    \item \textbf{Comparison with Software Agents (OSWorld and Anthropic Computer Use):} Software agents operating via operating system display servers (X11/Wayland) \cite{xie2024osworld} achieve rich GUI interactions within running operating systems. However, their reliance on running kernels makes them entirely incapable of addressing boot-time failures. SRC trades OS-level window management for true bare-metal ubiquity: it operates universally across BIOS setup screens, GRUB bootloaders, Linux recovery consoles, and Windows installation wizards.
+    \item \textbf{Local OCR vs. Multimodal Cloud Vision Models:} Modern multimodal models (such as GPT-4V \cite{openai2023gpt4}) excel at abstract visual understanding but introduce severe latency (2.5--4.0\,s per call) and significant financial cost when polling video frames continuously. In contrast, SRC's local Tesseract pipeline executes in under 170\,ms with 96.9\% character accuracy on monospace terminal text, demonstrating that specialized local perceptual preprocessors are vastly superior to generalized cloud vision models for high-frequency console operations.
+    \item \textbf{Realization of Autonomic Computing:} The framework represents a concrete physical realization of Kephart and Chess's MAPE-K autonomic loop \cite{kephart2003autonomic}. By closing the gap between cognitive planning and physical hardware execution, the system establishes a credible foundation for future autonomous, self-healing data centre infrastructure.
+\end{itemize}

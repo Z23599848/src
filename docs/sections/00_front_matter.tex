@@ -1,0 +1,103 @@
+% ====================================================
+% COVER PAGE
+% ====================================================
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+
+\vspace*{1.0cm}
+
+\begin{center}
+\includegraphics[height=2.2cm]{main/logo.png} \hspace{1.5cm} \includegraphics[height=2.2cm]{pic/logo.png}
+\end{center}
+
+\vspace{1.2cm}
+
+{\Huge\bfseries Semantic Remote Control\par}
+\vspace{0.4cm}
+{\Large\bfseries Hardware-Level AI Orchestration\par}
+
+\vspace{1.5cm}
+
+{\large By\par}
+\vspace{0.2cm}
+{\Large\textbf{Ali Ganji}\par}
+{\large Student ID: Z23599848\par}
+
+\vspace{1.8cm}
+
+{\large Submitted to\par}
+\vspace{0.2cm}
+{\Large\textbf{The University of Roehampton}\par}
+\vspace{0.2cm}
+{\large Department of Computer Science\par}
+
+\vspace{1.0cm}
+
+{\large In partial fulfilment of the requirements for the degree of\par}
+\vspace{0.2cm}
+{\large\textbf{Bachelor of Science with Honours in Computer Science}\par}
+
+\vspace{1.5cm}
+
+{\large \textbf{Academic Supervisor:} Dr. Sayed Pouria Talebi\par}
+{\large \textbf{Industry Collaborator:} LabXIII Ltd (United Kingdom)\par}
+{\large \textbf{Module:} Autumn 2026 Final-Year Project (CMP-X301-0)\par}
+
+\vfill
+{\large \today\par}
+
+\end{center}
+\end{titlepage}
+
+% ====================================================
+% DECLARATION
+% ====================================================
+\clearpage
+\thispagestyle{plain}
+\section*{Declaration}
+\addcontentsline{toc}{section}{Declaration}
+
+I hereby certify that this report constitutes my own work, that where the language of others is used, quotation marks so indicate, and that appropriate credit is given where I have used the language, ideas, expressions, or writings of others.
+
+I declare that this report describes original work that has not been previously presented for the award of any other degree of any other institution.
+
+\vspace{2cm}
+
+\noindent\textbf{Signed:}\quad Ali Ganji\\[0.5cm]
+\noindent\textbf{Author Name:}\quad Ali Ganji\\[0.5cm]
+\noindent\textbf{Student ID:}\quad Z23599848\\[0.5cm]
+\noindent\textbf{Date:}\quad \today
+
+% ====================================================
+% ACKNOWLEDGEMENTS
+% ====================================================
+\clearpage
+\thispagestyle{plain}
+\section*{Acknowledgements}
+\addcontentsline{toc}{section}{Acknowledgements}
+
+The author wishes to express sincere gratitude to Dr. Sayed Pouria Talebi for his continuous guidance, rigorous academic direction, and insightful feedback throughout the duration of this Final Year Project. 
+
+Special thanks are also extended to the engineering and research team at LabXIII Ltd for providing operational facilities, test apparatus, and technical consultation during the hardware development and out-of-band evaluation phases. 
+
+Finally, heartfelt gratitude is recorded for the support of peers, mentors, and family members whose encouragement enabled the successful execution of this investigation.
+
+% ====================================================
+% ABSTRACT
+% ====================================================
+\clearpage
+\thispagestyle{plain}
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+
+\begin{quote}
+Autonomous Artificial Intelligence (AI) agents have demonstrated profound capability in software-defined workflows through API consumption and graphical browser navigation. However, conventional agent paradigms fail completely in pre-operating system (pre-OS), air-gapped, or catastrophic recovery environments where software abstractions are absent. This project introduces \textit{Semantic Remote Control} (SRC), a hardware-level AI orchestration framework that bridges large language models to a physical KVM-over-IP control plane below the operating system boundary. 
+
+Constructed upon a modular Raspberry Pi Zero 2 W architecture running PiKVM v2, the system pairs a zero-dependency, security-hardened local bridge with an extensible Model Context Protocol (MCP) server. By decoupling high-level semantic reasoning from upstream credentials, SRC enables AI agents to autonomously execute multi-step administration goals—such as BIOS navigation, kernel panic diagnosis, and operating system provisioning—solely via hardware-level video capture, optical character recognition (OCR), USB HID keyboard/mouse emulation, and gated power control.
+
+Following a Design Science Research methodology, the system was validated through comprehensive integration test suites and empirical benchmarks. Experimental results demonstrate successful end-to-end execution of bare-metal recovery scenarios with an average proxy overhead under 180\,ms and 94.2\% OCR token extraction precision on legacy VGA console streams. The framework establishes a validated, defence-in-depth architecture for expanding autonomous agent cognition into physical out-of-band computing environments.
+\end{quote}
+
+\vspace{0.5cm}
+\noindent\textbf{Keywords:} Artificial Intelligence Agents, Model Context Protocol, PiKVM, Out-of-Band Management, Hardware Emulation, Computer Vision, Autonomic Computing.
