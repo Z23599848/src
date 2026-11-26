@@ -28,6 +28,7 @@ Thumbs.db
 # ── Build artefacts ───────────────────────────────────────────────────────────
 dist/
 build/
+*.zip
 
 # ── Temporary scripts (one-off maintenance) ───────────────────────────────────
 pikvm_*.sh
