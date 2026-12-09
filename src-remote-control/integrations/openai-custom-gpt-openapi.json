@@ -1,0 +1,259 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Semantic Remote Control (SRC) Gateway API",
+    "version": "1.0.0",
+    "description": "Control an out-of-band Raspberry Pi PiKVM SRC hardware appliance: inspect dual-node status, capture HDMI screenshots, inject USB HID keyboard/mouse events, and run fast USB-Ethernet SSH commands."
+  },
+  "servers": [
+    {
+      "url": "https://your-src-gateway.example.com"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Bearer token matching GATEWAY_TOKEN on src-http-gateway.mjs."
+      }
+    },
+    "schemas": {
+      "ToolTextResponse": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "result": {}
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "srcCheckHealth",
+        "security": [],
+        "summary": "Check whether the gateway and SRC hardware node are online",
+        "responses": {
+          "200": {
+            "description": "Gateway and SRC health probe result"
+          }
+        }
+      }
+    },
+    "/v1/state": {
+      "get": {
+        "operationId": "srcGetSystemState",
+        "summary": "Get dual-node SRC state (bridge health + target USB IP & SSH readiness)",
+        "responses": {
+          "200": { "description": "System state payload" },
+          "503": { "description": "SRC hardware node is offline" }
+        }
+      }
+    },
+    "/v1/diagnostics": {
+      "get": {
+        "operationId": "srcGetDiagnostics",
+        "summary": "Get PiKVM flight recorder diagnostics (voltage, Wi-Fi, ping, DNS, tunnel)",
+        "responses": {
+          "200": { "description": "Diagnostics payload" },
+          "503": { "description": "SRC hardware node is offline" }
+        }
+      }
+    },
+    "/v1/screenshot": {
+      "get": {
+        "operationId": "srcTakeScreenshot",
+        "summary": "Capture a live JPEG screenshot from the target machine HDMI display",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["json", "raw"],
+              "default": "json"
+            },
+            "description": "Use 'json' for base64 JSON payload or 'raw' for image/jpeg bytes."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Captured screenshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mime_type": { "type": "string" },
+                    "size_bytes": { "type": "integer" },
+                    "base64_jpeg": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "503": { "description": "SRC hardware node is offline" }
+        }
+      }
+    },
+    "/v1/type": {
+      "post": {
+        "operationId": "srcTypeText",
+        "summary": "Type a UTF-8 text string via hardware USB HID keyboard",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["text"],
+                "properties": {
+                  "text": { "type": "string", "description": "Exact text to type" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Text typed" }
+        }
+      }
+    },
+    "/v1/key": {
+      "post": {
+        "operationId": "srcPressKey",
+        "summary": "Press a single key or shortcut (e.g. enter, esc, tab, ctrl+alt+t, win+r)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["key"],
+                "properties": {
+                  "key": { "type": "string", "description": "Key name or hotkey combination" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Key pressed" }
+        }
+      }
+    },
+    "/v1/mouse/click": {
+      "post": {
+        "operationId": "srcMouseClick",
+        "summary": "Click the USB HID mouse at normalized coordinates (0-1000)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "x": { "type": "integer", "minimum": 0, "maximum": 1000, "default": 500 },
+                  "y": { "type": "integer", "minimum": 0, "maximum": 1000, "default": 500 },
+                  "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
+                  "double_click": { "type": "boolean", "default": false }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Mouse clicked" }
+        }
+      }
+    },
+    "/v1/mouse/move": {
+      "post": {
+        "operationId": "srcMouseMove",
+        "summary": "Move the USB HID mouse cursor to normalized coordinates (0-1000)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                  "x": { "type": "integer", "minimum": 0, "maximum": 1000 },
+                  "y": { "type": "integer", "minimum": 0, "maximum": 1000 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Mouse moved" }
+        }
+      }
+    },
+    "/v1/exec/target": {
+      "post": {
+        "operationId": "srcExecTargetCommand",
+        "summary": "Execute a headless shell command on the target machine via USB-Ethernet SSH",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["command"],
+                "properties": {
+                  "command": { "type": "string" },
+                  "user": { "type": "string", "default": "root" },
+                  "timeout_sec": { "type": "integer", "minimum": 1, "maximum": 120, "default": 30 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Command output (stdout, stderr, exit_code)" }
+        }
+      }
+    },
+    "/v1/exec/bridge": {
+      "post": {
+        "operationId": "srcExecBridgeCommand",
+        "summary": "Execute a maintenance shell command on the Raspberry Pi SRC bridge",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["command"],
+                "properties": {
+                  "command": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Bridge command output" }
+        }
+      }
+    },
+    "/v1/pubkey": {
+      "get": {
+        "operationId": "srcGetBridgePublicKey",
+        "summary": "Get the Raspberry Pi SRC bridge SSH public key",
+        "responses": {
+          "200": { "description": "SSH public key details" }
+        }
+      }
+    }
+  }
+}

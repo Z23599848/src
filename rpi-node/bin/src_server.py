@@ -68,7 +68,7 @@ MODIFIERS = {
 
 
 class HIDController:
-    """Direct, non-blocking HID writer for USB Gadget endpoints."""
+    """Direct, non-blocking HID writer for USB Gadget endpoints with self-healing reconnection."""
     def __init__(self):
         self.fd_kbd = None
         self.fd_mouse_abs = None
@@ -76,7 +76,33 @@ class HIDController:
         self.active_modifiers = 0
         self.active_keys = set()
         self.mouse_buttons = 0
+        self.last_x = 16384
+        self.last_y = 16384
         self._init_devices()
+
+    def _get_fd(self, attr, path):
+        fd = getattr(self, attr, None)
+        if fd is None and os.path.exists(path):
+            try:
+                fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+                setattr(self, attr, fd)
+            except Exception:
+                pass
+        return fd
+
+    def _write_fd(self, attr, path, data):
+        fd = self._get_fd(attr, path)
+        if fd is not None:
+            try:
+                os.write(fd, data)
+            except BlockingIOError:
+                pass
+            except (BrokenPipeError, OSError):
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
 
     def _init_devices(self):
         for path, attr in [
@@ -84,23 +110,7 @@ class HIDController:
             (HID_MOUSE_ABS, "fd_mouse_abs"),
             (HID_MOUSE_REL, "fd_mouse_rel"),
         ]:
-            if os.path.exists(path):
-                try:
-                    fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
-                    setattr(self, attr, fd)
-                except Exception as e:
-                    print(f"[!] Warning: Unable to open {path}: {e}")
-            else:
-                print(f"[!] Warning: Device {path} not found")
-
-    def _write_fd(self, fd, data):
-        if fd is not None:
-            try:
-                os.write(fd, data)
-            except BlockingIOError:
-                pass
-            except Exception as e:
-                print(f"[!] HID write error: {e}")
+            self._get_fd(attr, path)
 
     def send_relative_mouse(self, dx, dy, buttons=None, wheel=0):
         if buttons is not None:
@@ -110,18 +120,18 @@ class HIDController:
         wheel = max(-127, min(127, int(wheel)))
         # 5 bytes: [buttons, rel_x, rel_y, wheel, pan]
         report = struct.pack("Bbbbb", self.mouse_buttons, dx, dy, wheel, 0)
-        self._write_fd(self.fd_mouse_rel, report)
+        self._write_fd("fd_mouse_rel", HID_MOUSE_REL, report)
 
     def send_absolute_mouse(self, x, y, buttons=None, wheel=0):
         if buttons is not None:
             self.mouse_buttons = buttons & 0x07
         # Scale 0..32767
-        x_val = max(0, min(32767, int(x)))
-        y_val = max(0, min(32767, int(y)))
+        self.last_x = max(0, min(32767, int(x)))
+        self.last_y = max(0, min(32767, int(y)))
         wheel = max(-127, min(127, int(wheel)))
         # 7 bytes: [buttons, x_lo, x_hi, y_lo, y_hi, wheel, pan]
-        report = struct.pack("<BHhbb", self.mouse_buttons, x_val, y_val, wheel, 0)
-        self._write_fd(self.fd_mouse_abs, report)
+        report = struct.pack("<BHHbb", self.mouse_buttons, self.last_x, self.last_y, wheel, 0)
+        self._write_fd("fd_mouse_abs", HID_MOUSE_ABS, report)
 
     def send_keyboard_event(self, code, state):
         """state: 1 for press, 0 for release"""
@@ -144,16 +154,16 @@ class HIDController:
         while len(keys) < 6:
             keys.append(0)
         report = bytes([self.active_modifiers, 0x00] + keys)
-        self._write_fd(self.fd_kbd, report)
+        self._write_fd("fd_kbd", HID_KBD, report)
 
     def reset_all(self):
-        """Emergency release: reset all keys and mouse buttons."""
+        """Emergency release: reset all keys and mouse buttons without jumping cursor."""
         self.active_modifiers = 0
         self.active_keys.clear()
         self.mouse_buttons = 0
-        self._write_fd(self.fd_kbd, bytes([0] * 8))
-        self._write_fd(self.fd_mouse_rel, bytes([0] * 5))
-        self._write_fd(self.fd_mouse_abs, bytes([0] * 7))
+        self._write_fd("fd_kbd", HID_KBD, bytes([0] * 8))
+        self._write_fd("fd_mouse_rel", HID_MOUSE_REL, bytes([0] * 5))
+        self._write_fd("fd_mouse_abs", HID_MOUSE_ABS, struct.pack("<BHHbb", 0, self.last_x, self.last_y, 0, 0))
 
 
 hid = HIDController()
@@ -378,7 +388,7 @@ INDEX_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SRC Dual-Channel Remote KVM</title>
+  <title>SRC Ultra-Low Latency KVM</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -392,13 +402,14 @@ INDEX_HTML = """<!DOCTYPE html>
       user-select: none;
     }
     header {
-      background: #161b22;
-      border-bottom: 1px solid #30363d;
+      background: #111827;
+      border-bottom: 1px solid #1f2937;
       padding: 0 16px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       height: 48px;
+      flex-shrink: 0;
     }
     .brand {
       display: flex;
@@ -406,35 +417,41 @@ INDEX_HTML = """<!DOCTYPE html>
       gap: 10px;
       font-weight: 600;
       font-size: 14px;
-      color: #58a6ff;
+      color: #38bdf8;
     }
     .badge {
-      background: #238636;
+      background: #059669;
       color: #ffffff;
       font-size: 11px;
       padding: 2px 8px;
-      border-radius: 10px;
+      border-radius: 9999px;
       font-weight: 600;
       letter-spacing: 0.3px;
+    }
+    .badge.warn {
+      background: #d97706;
+    }
+    .badge.err {
+      background: #dc2626;
     }
     .telemetry {
       display: flex;
       align-items: center;
       gap: 16px;
       font-size: 12px;
-      color: #8b949e;
+      color: #9ca3af;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
-    .telemetry span b { color: #f0f6fc; }
+    .telemetry span b { color: #f3f4f6; }
     .toolbar {
       display: flex;
       align-items: center;
       gap: 8px;
     }
-    select, button {
-      background: #21262d;
-      color: #c9d1d9;
-      border: 1px solid #30363d;
+    select, button, a.btn {
+      background: #1f2937;
+      color: #e5e7eb;
+      border: 1px solid #374151;
       border-radius: 6px;
       padding: 5px 10px;
       font-size: 12px;
@@ -443,28 +460,29 @@ INDEX_HTML = """<!DOCTYPE html>
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      text-decoration: none;
       transition: all 0.15s ease;
     }
-    select:hover, button:hover {
-      background: #30363d;
-      border-color: #8b949e;
+    select:hover, button:hover, a.btn:hover {
+      background: #374151;
+      border-color: #9ca3af;
       color: #ffffff;
     }
     button.btn-danger {
-      background: #da3633;
-      border-color: #f85149;
+      background: #b91c1c;
+      border-color: #ef4444;
       color: #ffffff;
     }
     button.btn-danger:hover {
-      background: #b62324;
+      background: #dc2626;
     }
     button.btn-primary {
-      background: #1f6feb;
-      border-color: #388bfd;
+      background: #2563eb;
+      border-color: #3b82f6;
       color: #ffffff;
     }
     button.btn-primary:hover {
-      background: #388bfd;
+      background: #3b82f6;
     }
     #viewport-container {
       flex: 1;
@@ -472,7 +490,7 @@ INDEX_HTML = """<!DOCTYPE html>
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #010409;
+      background: #030712;
       overflow: hidden;
     }
     #video-wrapper {
@@ -484,33 +502,58 @@ INDEX_HTML = """<!DOCTYPE html>
       justify-content: center;
       cursor: crosshair;
     }
-    video-stream, #mjpeg-player {
+    #video-wrapper video, #video-wrapper img, #video-wrapper canvas {
       max-width: 100%;
       max-height: 100%;
-      width: 100%;
-      height: 100%;
+      width: auto;
+      height: auto;
       object-fit: contain;
+      box-shadow: 0 0 20px rgba(0,0,0,0.8);
+      image-rendering: -webkit-optimize-contrast;
+      image-rendering: crisp-edges;
+    }
+    #spinner-overlay {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      color: #94a3b8;
+      font-size: 13px;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid #334155;
+      border-top-color: #38bdf8;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
     }
     #lock-hint {
       position: absolute;
       top: 14px;
-      background: rgba(22, 27, 34, 0.85);
-      border: 1px solid #30363d;
+      background: rgba(17, 24, 39, 0.85);
+      border: 1px solid #374151;
       backdrop-filter: blur(8px);
-      color: #e6edf3;
+      color: #f3f4f6;
       padding: 6px 14px;
-      border-radius: 20px;
+      border-radius: 9999px;
       font-size: 12px;
       pointer-events: none;
-      transition: opacity 0.3s;
+      transition: all 0.25s ease;
       display: flex;
       align-items: center;
       gap: 8px;
       z-index: 10;
     }
     #lock-hint.locked {
-      background: rgba(35, 134, 54, 0.9);
-      border-color: #2ea043;
+      background: rgba(5, 150, 105, 0.9);
+      border-color: #10b981;
     }
     #snapshot-modal {
       display: none;
@@ -522,8 +565,8 @@ INDEX_HTML = """<!DOCTYPE html>
       justify-content: center;
     }
     .modal-card {
-      background: #161b22;
-      border: 1px solid #30363d;
+      background: #111827;
+      border: 1px solid #374151;
       border-radius: 8px;
       padding: 16px;
       max-width: 90vw;
@@ -536,23 +579,23 @@ INDEX_HTML = """<!DOCTYPE html>
       max-width: 80vw;
       max-height: 70vh;
       border-radius: 4px;
-      border: 1px solid #30363d;
+      border: 1px solid #374151;
       object-fit: contain;
     }
   </style>
-  <script type="module" src="/go2rtc/video-stream.js"></script>
 </head>
 <body>
   <header>
     <div class="brand">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
       SRC Controller
-      <span class="badge" id="video-state">720p60 H.264</span>
+      <span class="badge" id="video-state">Online</span>
     </div>
 
     <div class="telemetry">
-      <span>Mode: <b id="stat-mode">MSE (WS)</b></span>
-      <span>Latency: <b id="stat-latency">&lt;60 ms</b></span>
+      <span>Engine: <b id="stat-mode">WebRTC</b></span>
+      <span>FPS: <b id="stat-fps">--</b></span>
+      <span>Latency: <b id="stat-latency">&lt;45 ms</b></span>
       <span>CPU: <b id="stat-cpu">--%</b></span>
       <span>Temp: <b id="stat-temp">--°C</b></span>
       <span>RAM: <b id="stat-ram">-- MB</b></span>
@@ -560,19 +603,24 @@ INDEX_HTML = """<!DOCTYPE html>
 
     <div class="toolbar">
       <select id="mode-selector">
-        <option value="mse" selected>Mode: MSE (Ultra-Low Latency)</option>
-        <option value="webrtc">Mode: WebRTC (Direct UDP)</option>
-        <option value="mjpeg">Mode: MJPEG (Universal Fallback)</option>
+        <option value="webrtc" selected>Engine: Native WebRTC (~40ms)</option>
+        <option value="mjpeg">Engine: Universal MJPEG (Direct Stream)</option>
+        <option value="canvas">Engine: Snapshot Canvas (Resilient)</option>
       </select>
       <button class="btn-primary" id="btn-snapshot">AI Snapshot</button>
       <button id="btn-cad">Ctrl+Alt+Del</button>
       <button id="btn-fs">Fullscreen</button>
-      <button class="btn-danger" id="btn-reset">Release HID (Esc)</button>
+      <button class="btn-danger" id="btn-reset">Release Lock (Esc)</button>
+      <a class="btn" href="/api/diag" target="_blank" title="Open Flight Recorder">Flight Recorder</a>
     </div>
   </header>
 
   <div id="viewport-container">
     <div id="lock-hint">Click video to Lock Mouse &amp; Keyboard (Press Esc to unlock)</div>
+    <div id="spinner-overlay">
+      <div class="spinner"></div>
+      <div id="spinner-text">Negotiating WebRTC hardware stream...</div>
+    </div>
     <div id="video-wrapper"></div>
   </div>
 
@@ -583,7 +631,7 @@ INDEX_HTML = """<!DOCTYPE html>
         <button id="btn-close-snap">Close</button>
       </div>
       <img id="snap-img" src="" alt="Snapshot" />
-      <div id="snap-meta" style="font-size:12px; color:#8b949e; font-family:monospace;"></div>
+      <div id="snap-meta" style="font-size:12px; color:#9ca3af; font-family:monospace;"></div>
     </div>
   </div>
 
@@ -591,57 +639,273 @@ INDEX_HTML = """<!DOCTYPE html>
     const wrapper = document.getElementById('video-wrapper');
     const lockHint = document.getElementById('lock-hint');
     const modeSelector = document.getElementById('mode-selector');
+    const spinnerOverlay = document.getElementById('spinner-overlay');
+    const spinnerText = document.getElementById('spinner-text');
+    const statMode = document.getElementById('stat-mode');
+    const statFps = document.getElementById('stat-fps');
+    const statLatency = document.getElementById('stat-latency');
+    const videoBadge = document.getElementById('video-state');
+
     let isLocked = false;
     let inputWs = null;
-    let activePlayer = null;
+    let currentEngine = null;
+    let activeMediaElement = null;
+    let rtcPeer = null;
+    let rtcWs = null;
+    let canvasLoopActive = false;
+    let fpsFrames = 0;
+    let fpsLastTime = performance.now();
 
-    // --- 1. PiKVM Player Initialization & Zero-Latency Buffer Stripping ---
-    function initPlayer(mode) {
-      wrapper.innerHTML = '';
-      document.getElementById('stat-mode').textContent = mode.toUpperCase();
-
-      if (mode === 'mjpeg') {
-        const img = document.createElement('img');
-        img.id = 'mjpeg-player';
-        img.src = '/api/stream.mjpeg?t=' + Date.now();
-        wrapper.appendChild(img);
-        activePlayer = img;
-        return;
-      }
-
-      customElements.whenDefined('video-stream').then(() => {
-        const video = document.createElement('video-stream');
-        video.background = true;
-        video.mode = mode; // 'mse' or 'webrtc'
-        video.src = '/go2rtc/api/ws?src=hdmi';
-        wrapper.appendChild(video);
-        activePlayer = video;
-
-        // PiKVM Zero-Latency Buffer Stripping Loop
-        function stripBuffer() {
-          const v = video.querySelector('video');
-          if (v && v.buffered && v.buffered.length > 0) {
-            const end = v.buffered.end(v.buffered.length - 1);
-            const lag = end - v.currentTime;
-            // If accumulated video buffer exceeds 120ms behind live edge, jump forward immediately
-            if (lag > 0.12) {
-              v.currentTime = end - 0.02;
-            }
-          }
-          if (wrapper.contains(video)) {
-            requestAnimationFrame(stripBuffer);
-          }
-        }
-        requestAnimationFrame(stripBuffer);
-      });
+    function showSpinner(text) {
+      if (spinnerText) spinnerText.textContent = text || 'Connecting...';
+      if (spinnerOverlay) spinnerOverlay.style.display = 'flex';
     }
 
-    modeSelector.addEventListener('change', (e) => {
-      initPlayer(e.target.value);
-    });
-    initPlayer('mse');
+    function hideSpinner() {
+      if (spinnerOverlay) spinnerOverlay.style.display = 'none';
+    }
 
-    // --- 2. Input WebSocket Connection ---
+    // --- FPS Telemetry Counter ---
+    function updateFPS() {
+      fpsFrames++;
+      const now = performance.now();
+      const elapsed = now - fpsLastTime;
+      if (elapsed >= 1000) {
+        const fps = Math.round((fpsFrames * 1000) / elapsed);
+        statFps.textContent = fps;
+        fpsFrames = 0;
+        fpsLastTime = now;
+      }
+    }
+
+    // --- Engine Cleanup ---
+    function cleanupCurrentEngine() {
+      canvasLoopActive = false;
+      if (rtcPeer) {
+        try { rtcPeer.close(); } catch (e) {}
+        rtcPeer = null;
+      }
+      if (rtcWs) {
+        try { rtcWs.close(); } catch (e) {}
+        rtcWs = null;
+      }
+      wrapper.innerHTML = '';
+      activeMediaElement = null;
+    }
+
+    // --- 1. Engine: Pure Native WebRTC (Standard RTCPeerConnection) ---
+    function startWebRTCEngine() {
+      cleanupCurrentEngine();
+      currentEngine = 'webrtc';
+      statMode.textContent = 'WebRTC (Low-Latency)';
+      statLatency.textContent = '<45 ms';
+      showSpinner('Connecting WebRTC hardware stream...');
+
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.playsInline = true;
+      video.muted = true;
+      video.style.maxWidth = '100%';
+      video.style.maxHeight = '100%';
+      wrapper.appendChild(video);
+      activeMediaElement = video;
+
+      let frameReceived = false;
+
+      // Track frame render events for FPS
+      if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+        function onFrame() {
+          if (!frameReceived) {
+            frameReceived = true;
+            hideSpinner();
+            videoBadge.textContent = `${video.videoWidth}x${video.videoHeight} 60fps`;
+            videoBadge.className = 'badge';
+          }
+          updateFPS();
+          if (currentEngine === 'webrtc' && video.isConnected) {
+            video.requestVideoFrameCallback(onFrame);
+          }
+        }
+        video.requestVideoFrameCallback(onFrame);
+      } else {
+        video.onplaying = () => {
+          frameReceived = true;
+          hideSpinner();
+          videoBadge.textContent = 'Active';
+          videoBadge.className = 'badge';
+        };
+      }
+
+      // Establish WebSocket Signaling to go2rtc
+      const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      const wsUrl = `${wsProto}${location.host}/go2rtc/api/ws?src=hdmi`;
+      rtcWs = new WebSocket(wsUrl);
+
+      rtcWs.onopen = async () => {
+        try {
+          const config = {
+            iceServers: [
+              { urls: 'stun:stun.l.google.com:19302' },
+              { urls: 'stun:stun1.l.google.com:19302' }
+            ],
+            bundlePolicy: 'max-bundle'
+          };
+          rtcPeer = new RTCPeerConnection(config);
+
+          rtcPeer.ontrack = (ev) => {
+            if (video.srcObject !== ev.streams[0]) {
+              video.srcObject = ev.streams[0];
+              video.play().catch(() => {});
+            }
+          };
+
+          rtcPeer.onicecandidate = (ev) => {
+            const cand = ev.candidate ? ev.candidate.candidate : '';
+            if (rtcWs && rtcWs.readyState === WebSocket.OPEN) {
+              rtcWs.send(JSON.stringify({ type: 'webrtc/candidate', value: cand }));
+            }
+          };
+
+          rtcPeer.onconnectionstatechange = () => {
+            if (rtcPeer.connectionState === 'failed' || rtcPeer.connectionState === 'disconnected') {
+              console.warn('[WebRTC] Connection failed, switching to MJPEG fallback...');
+              startMJPEGEngine(true);
+            }
+          };
+
+          rtcPeer.addTransceiver('video', { direction: 'recvonly' });
+
+          const offer = await rtcPeer.createOffer();
+          await rtcPeer.setLocalDescription(offer);
+
+          rtcWs.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }));
+        } catch (err) {
+          console.error('[WebRTC] Error during offer creation:', err);
+          startMJPEGEngine(true);
+        }
+      };
+
+      rtcWs.onmessage = async (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'webrtc/answer' && rtcPeer) {
+            await rtcPeer.setRemoteDescription({ type: 'answer', sdp: msg.value });
+          } else if (msg.type === 'webrtc/candidate' && rtcPeer && msg.value) {
+            await rtcPeer.addIceCandidate({ candidate: msg.value, sdpMid: '0' }).catch(() => {});
+          }
+        } catch (e) {
+          console.error('[WebRTC] Signal handling error:', e);
+        }
+      };
+
+      rtcWs.onerror = (e) => {
+        console.warn('[WebRTC WS] Signaling error:', e);
+      };
+
+      // Auto-fallback watchdog: if no video frames in 3.5s, fall back gracefully
+      setTimeout(() => {
+        if (!frameReceived && currentEngine === 'webrtc') {
+          console.warn('[WebRTC] Timeout waiting for frames, activating MJPEG fallback...');
+          startMJPEGEngine(true);
+        }
+      }, 3500);
+    }
+
+    // --- 2. Engine: Universal MJPEG Direct Stream ---
+    function startMJPEGEngine(isFallback) {
+      cleanupCurrentEngine();
+      currentEngine = 'mjpeg';
+      modeSelector.value = 'mjpeg';
+      statMode.textContent = isFallback ? 'MJPEG (Auto-Fallback)' : 'MJPEG (Direct Stream)';
+      statLatency.textContent = '~80 ms';
+      showSpinner('Loading MJPEG stream...');
+
+      const img = document.createElement('img');
+      img.id = 'kvm-mjpeg-stream';
+      img.src = '/api/stream.mjpeg?t=' + Date.now();
+      img.style.maxWidth = '100%';
+      img.style.maxHeight = '100%';
+
+      img.onload = () => {
+        hideSpinner();
+        videoBadge.textContent = 'MJPEG Active';
+        videoBadge.className = isFallback ? 'badge warn' : 'badge';
+      };
+
+      img.onerror = () => {
+        hideSpinner();
+        videoBadge.textContent = 'Stream Error';
+        videoBadge.className = 'badge err';
+      };
+
+      wrapper.appendChild(img);
+      activeMediaElement = img;
+
+      // Frame tick animation for telemetry
+      function tick() {
+        if (currentEngine === 'mjpeg' && img.isConnected) {
+          updateFPS();
+          requestAnimationFrame(tick);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+
+    // --- 3. Engine: High-Performance Canvas Snapshot Engine ---
+    async function startCanvasEngine() {
+      cleanupCurrentEngine();
+      currentEngine = 'canvas';
+      statMode.textContent = 'Snapshot Canvas';
+      statLatency.textContent = '~100 ms';
+      showSpinner('Starting Canvas Engine...');
+
+      const canvas = document.createElement('canvas');
+      canvas.id = 'kvm-canvas';
+      canvas.style.maxWidth = '100%';
+      canvas.style.maxHeight = '100%';
+      wrapper.appendChild(canvas);
+      activeMediaElement = canvas;
+      const ctx = canvas.getContext('2d');
+
+      canvasLoopActive = true;
+      let firstFrame = true;
+
+      while (canvasLoopActive) {
+        try {
+          const resp = await fetch('/api/snapshot?t=' + Date.now());
+          if (!resp.ok) throw new Error('Snapshot HTTP ' + resp.status);
+          const blob = await resp.blob();
+          const bmp = await createImageBitmap(blob);
+          if (canvas.width !== bmp.width) canvas.width = bmp.width;
+          if (canvas.height !== bmp.height) canvas.height = bmp.height;
+          ctx.drawImage(bmp, 0, 0);
+          bmp.close();
+
+          if (firstFrame) {
+            firstFrame = false;
+            hideSpinner();
+            videoBadge.textContent = `${canvas.width}x${canvas.height}`;
+            videoBadge.className = 'badge';
+          }
+          updateFPS();
+        } catch (e) {
+          await new Promise(r => setTimeout(r, 100));
+        }
+      }
+    }
+
+    // Mode Selector Handler
+    modeSelector.addEventListener('change', (e) => {
+      const mode = e.target.value;
+      if (mode === 'webrtc') startWebRTCEngine();
+      else if (mode === 'mjpeg') startMJPEGEngine(false);
+      else if (mode === 'canvas') startCanvasEngine();
+    });
+
+    // Start with default WebRTC
+    startWebRTCEngine();
+
+    // --- 4. Input WebSocket Connection ---
     function connectInputWS() {
       const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/input/ws';
       inputWs = new WebSocket(wsUrl);
@@ -657,26 +921,46 @@ INDEX_HTML = """<!DOCTYPE html>
       }
     }
 
-    // --- 3. Pointer Lock & Mouse Passthrough ---
-    wrapper.addEventListener('click', () => {
-      if (!isLocked) {
-        wrapper.requestPointerLock();
-      }
+    // --- 5. Direct & Locked Input Pipeline ---
+    let isControlActive = false;
+
+    function getNormalizedCoords(e) {
+      const el = activeMediaElement || wrapper;
+      const rect = el.getBoundingClientRect();
+      const normX = Math.round(Math.max(0, Math.min(32767, ((e.clientX - rect.left) / rect.width) * 32767)));
+      const normY = Math.round(Math.max(0, Math.min(32767, ((e.clientY - rect.top) / rect.height) * 32767)));
+      return { normX, normY };
+    }
+
+    // Activate control as soon as user clicks inside the viewport
+    document.getElementById('viewport-container').addEventListener('click', (e) => {
+      isControlActive = true;
+      lockHint.textContent = '🟢 Keyboard & Mouse Active — Direct Passthrough Enabled';
+      lockHint.classList.add('locked');
+      // Request pointer lock on double click or if user desires hardware trap
+    });
+
+    wrapper.addEventListener('dblclick', () => {
+      wrapper.requestPointerLock();
     });
 
     document.addEventListener('pointerlockchange', () => {
       isLocked = document.pointerLockElement === wrapper;
       if (isLocked) {
-        lockHint.textContent = 'Mouse & Keyboard Captured — Press ESC to Release';
+        lockHint.textContent = '🔒 Mouse Trapped (Relative Mode) — Press ESC to Release';
         lockHint.classList.add('locked');
       } else {
-        lockHint.textContent = 'Click video to Lock Mouse & Keyboard (Press Esc to unlock)';
-        lockHint.classList.remove('locked');
-        sendInput({ type: 'reset' });
+        if (isControlActive) {
+          lockHint.textContent = '🟢 Keyboard & Mouse Active (Direct Mode)';
+        } else {
+          lockHint.textContent = 'Click video to Activate Keyboard & Mouse (Dbl-click for Trap)';
+          lockHint.classList.remove('locked');
+        }
       }
     });
 
-    window.addEventListener('mousemove', (e) => {
+    // Mouse Move: Direct Absolute Mode when unlocked; Relative Mode when locked
+    wrapper.addEventListener('mousemove', (e) => {
       if (isLocked) {
         sendInput({
           type: 'mouse',
@@ -685,53 +969,100 @@ INDEX_HTML = """<!DOCTYPE html>
           buttons: e.buttons,
           wheel: 0
         });
+      } else {
+        const { normX, normY } = getNormalizedCoords(e);
+        sendInput({
+          type: 'mouse_abs',
+          x: normX,
+          y: normY,
+          buttons: e.buttons,
+          wheel: 0
+        });
       }
     });
 
-    window.addEventListener('mousedown', (e) => {
+    wrapper.addEventListener('mousedown', (e) => {
+      isControlActive = true;
+      lockHint.textContent = '🟢 Keyboard & Mouse Active';
+      lockHint.classList.add('locked');
+
       if (isLocked) {
-        e.preventDefault();
         sendInput({ type: 'mouse', dx: 0, dy: 0, buttons: e.buttons, wheel: 0 });
+      } else {
+        const { normX, normY } = getNormalizedCoords(e);
+        sendInput({ type: 'mouse_abs', x: normX, y: normY, buttons: e.buttons, wheel: 0 });
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    wrapper.addEventListener('mouseup', (e) => {
       if (isLocked) {
-        e.preventDefault();
         sendInput({ type: 'mouse', dx: 0, dy: 0, buttons: e.buttons, wheel: 0 });
+      } else {
+        const { normX, normY } = getNormalizedCoords(e);
+        sendInput({ type: 'mouse_abs', x: normX, y: normY, buttons: e.buttons, wheel: 0 });
       }
     });
 
-    window.addEventListener('wheel', (e) => {
+    wrapper.addEventListener('contextmenu', (e) => {
+      e.preventDefault(); // Prevent browser right-click menu over video
+    });
+
+    wrapper.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const wheelVal = -Math.sign(e.deltaY);
       if (isLocked) {
-        e.preventDefault();
         sendInput({
           type: 'mouse',
-          dx: 0, dy: 0,
+          dx: 0,
+          dy: 0,
           buttons: e.buttons,
-          wheel: -Math.sign(e.deltaY)
+          wheel: wheelVal
+        });
+      } else {
+        const { normX, normY } = getNormalizedCoords(e);
+        sendInput({
+          type: 'mouse_abs',
+          x: normX,
+          y: normY,
+          buttons: e.buttons,
+          wheel: wheelVal
         });
       }
     }, { passive: false });
 
-    // --- 4. Keyboard Passthrough ---
+    // --- 6. Global Keyboard Passthrough ---
     window.addEventListener('keydown', (e) => {
-      if (isLocked) {
-        if (e.code === 'Escape') return;
+      // Don't capture keys if typing in an input element or modal
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      if (e.code === 'Escape' && isLocked) return;
+
+      if (isControlActive || isLocked) {
         e.preventDefault();
         sendInput({ type: 'keyboard', code: e.code, state: 1 });
       }
     });
 
     window.addEventListener('keyup', (e) => {
-      if (isLocked) {
-        if (e.code === 'Escape') return;
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      if (e.code === 'Escape' && isLocked) return;
+
+      if (isControlActive || isLocked) {
         e.preventDefault();
         sendInput({ type: 'keyboard', code: e.code, state: 0 });
       }
     });
 
-    // --- 5. Toolbar Actions ---
+    // Clicking outside releases keyboard focus
+    document.addEventListener('click', (e) => {
+      if (!document.getElementById('viewport-container').contains(e.target) && !document.querySelector('.toolbar').contains(e.target)) {
+        isControlActive = false;
+        lockHint.textContent = 'Click video to Activate Keyboard & Mouse';
+        lockHint.classList.remove('locked');
+        sendInput({ type: 'reset' });
+      }
+    });
+
+    // --- 7. Toolbar Actions ---
     document.getElementById('btn-reset').addEventListener('click', () => {
       if (document.exitPointerLock) document.exitPointerLock();
       sendInput({ type: 'reset' });
@@ -756,7 +1087,7 @@ INDEX_HTML = """<!DOCTYPE html>
       }
     });
 
-    // --- 6. AI Snapshot Channel Modal ---
+    // --- 8. AI Snapshot Channel Modal ---
     const snapModal = document.getElementById('snapshot-modal');
     const snapImg = document.getElementById('snap-img');
     const snapMeta = document.getElementById('snap-meta');
@@ -768,7 +1099,7 @@ INDEX_HTML = """<!DOCTYPE html>
         const blob = await resp.blob();
         const latency = (performance.now() - t0).toFixed(1);
         snapImg.src = URL.createObjectURL(blob);
-        snapMeta.textContent = `Size: ${(blob.size/1024).toFixed(1)} KB | In-Memory Latency: ${latency} ms | Format: image/jpeg`;
+        snapMeta.textContent = `Size: ${(blob.size/1024).toFixed(1)} KB | Latency: ${latency} ms | Format: image/jpeg`;
         snapModal.style.display = 'flex';
       } catch (err) {
         alert('Snapshot error: ' + err);
@@ -780,7 +1111,7 @@ INDEX_HTML = """<!DOCTYPE html>
       if (snapImg.src) URL.revokeObjectURL(snapImg.src);
     });
 
-    // --- 7. Telemetry Poller ---
+    // --- 9. Telemetry Poller ---
     setInterval(async () => {
       try {
         const res = await fetch('/api/status');
@@ -796,6 +1127,90 @@ INDEX_HTML = """<!DOCTYPE html>
 """
 
 
+async def handle_diag(request):
+    """Live Diagnostic Flight Recorder View."""
+    state = {}
+    try:
+        if os.path.exists("/run/src_diag_state.json"):
+            with open("/run/src_diag_state.json", "r") as f:
+                state = json.load(f)
+    except Exception:
+        pass
+
+    recent_logs = ""
+    try:
+        log_path = "/var/log/src_flight_recorder.log" if os.path.exists("/var/log/src_flight_recorder.log") else "/var/lib/kvmd/pst/src_flight_recorder.log"
+        with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()
+            recent_logs = "".join(lines[-200:])
+    except Exception:
+        pass
+
+    if request.query.get("format") == "json" or request.headers.get("Accept") == "application/json":
+        return web.json_response({"state": state, "recent_logs": recent_logs}, headers={"Access-Control-Allow-Origin": "*"})
+
+    html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>SRC KVM Flight Recorder</title>
+  <meta http-equiv="refresh" content="5">
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; background: #0f172a; color: #f8fafc; padding: 24px; margin: 0; }}
+    h1 {{ color: #38bdf8; font-size: 22px; margin-top: 0; }}
+    .subtitle {{ color: #94a3b8; font-size: 14px; margin-bottom: 20px; }}
+    .badge {{ display: inline-block; padding: 4px 10px; border-radius: 4px; font-weight: 600; font-size: 12px; }}
+    .pass {{ background: #166534; color: #86efac; }}
+    .fail {{ background: #991b1b; color: #fca5a5; }}
+    .warn {{ background: #854d0e; color: #fef08a; }}
+    table {{ border-collapse: collapse; width: 100%; max-width: 900px; margin-bottom: 24px; background: #1e293b; border-radius: 8px; overflow: hidden; }}
+    td, th {{ padding: 12px 16px; text-align: left; border-bottom: 1px solid #334155; }}
+    th {{ background: #0b1329; color: #94a3b8; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; }}
+    pre {{ background: #020617; border: 1px solid #334155; padding: 16px; border-radius: 8px; overflow-x: auto; max-height: 450px; font-size: 12px; line-height: 1.5; color: #cbd5e1; }}
+    .btn {{ display: inline-block; padding: 8px 16px; background: #2563eb; color: #fff; text-decoration: none; border-radius: 6px; font-size: 13px; font-weight: 500; margin-bottom: 16px; }}
+  </style>
+</head>
+<body>
+  <h1>PiKVM Automatic Diagnostic Flight Recorder</h1>
+  <div class="subtitle">Auto-refreshes every 5 seconds. Captures live networking, RF signal, voltage drops, and connectivity.</div>
+  
+  <a class="btn" href="/">Return to KVM Stream</a>
+
+  <table>
+    <tr><th>Diagnostic Check</th><th>Current Value</th><th>Status Indicator</th></tr>
+    <tr><td>System Time</td><td>{state.get('timestamp', 'N/A')}</td><td>{'<span class="badge pass">IN SYNC</span>' if state.get('timestamp', '')[:4].isdigit() and int(state.get('timestamp', '')[:4]) >= 2026 else '<span class="badge fail">CLOCK SKEW (TLS FAILS)</span>'}</td></tr>
+    <tr><td>Voltage & Power Health</td><td>{', '.join(state.get('voltage_health', []))}</td><td>{'<span class="badge pass">HEALTHY (5V STABLE)</span>' if 'HEALTHY' in state.get('voltage_health', []) else '<span class="badge fail">UNDER-VOLTAGE DETECTED</span>'}</td></tr>
+    <tr><td>Wi-Fi Link (wlan0)</td><td>{state.get('wpa_state', 'N/A')} &bull; SSID: <b>{state.get('ssid', 'NONE')}</b> &bull; IP: <b>{state.get('wlan_ip', 'NONE')}</b></td><td>{'<span class="badge pass">CONNECTED</span>' if state.get('wpa_state') == 'COMPLETED' else '<span class="badge fail">DISCONNECTED</span>'}</td></tr>
+    <tr><td>Wi-Fi Signal & Bitrates</td><td>Signal: {state.get('signal', 'N/A')} &bull; RX: <b>{state.get('rx_rate', 'N/A')}</b> &bull; TX: <b>{state.get('tx_rate', 'N/A')}</b></td><td>{'<span class="badge warn">RF NOISE / WEAK RX</span>' if state.get('rx_rate') == '1.0 MBit/s' else '<span class="badge pass">GOOD LINK</span>'}</td></tr>
+    <tr><td>Router Ping (192.168.0.1)</td><td>Local gateway ICMP check</td><td>{'<span class="badge pass">PASS</span>' if state.get('ping_router') == 'PASS' else '<span class="badge fail">ROUTER UNREACHABLE</span>'}</td></tr>
+    <tr><td>Internet WAN Ping (1.1.1.1)</td><td>External IP route ICMP check</td><td>{'<span class="badge pass">PASS</span>' if state.get('ping_wan') == 'PASS' else '<span class="badge fail">INTERNET DROPPED</span>'}</td></tr>
+    <tr><td>DNS Resolution (google.com)</td><td>Local resolver check</td><td>{'<span class="badge pass">PASS</span>' if state.get('dns_resolve') == 'PASS' else '<span class="badge fail">DNS RESOLUTION FAILED</span>'}</td></tr>
+    <tr><td>Cloudflare Tunnel</td><td>Service: {state.get('cloudflared', 'unknown')}</td><td>{'<span class="badge pass">ACTIVE & RUNNING</span>' if state.get('cloudflared') == 'active' else '<span class="badge fail">TUNNEL DOWN</span>'}</td></tr>
+  </table>
+
+  <h3>Flight Recorder Event Log (Latest 200 Entries):</h3>
+  <pre>{recent_logs if recent_logs else "Initializing recorder..."}</pre>
+</body>
+</html>"""
+    return web.Response(text=html, content_type="text/html")
+
+
+
+async def handle_mcp_proxy(request):
+    """Reverse proxy for Rust Native MCP Server on port 8082."""
+    target_url = f"http://127.0.0.1:8082{request.rel_url}"
+    body = await request.read()
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in ["host", "content-length"]}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.request(request.method, target_url, headers=headers, data=body, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                resp_data = await resp.read()
+                resp_headers = {k: v for k, v in resp.headers.items() if k.lower() not in ["transfer-encoding", "content-encoding", "content-length"]}
+                return web.Response(status=resp.status, body=resp_data, headers=resp_headers)
+    except Exception as e:
+        return web.json_response({"error": f"MCP proxy error: {e}"}, status=502)
+
+
 def main():
     app = web.Application()
     app.on_startup.append(on_startup)
@@ -806,6 +1221,8 @@ def main():
     app.router.add_get("/api/snapshot", handle_snapshot)
     app.router.add_get("/api/stream.mjpeg", handle_mjpeg_stream)
     app.router.add_get("/api/status", handle_status)
+    app.router.add_get("/api/diag", handle_diag)
+    app.router.add_route("*", "/mcp{tail:.*}", handle_mcp_proxy)
     app.router.add_get("/api/input/ws", handle_input_ws)
 
     # Reverse proxy for go2rtc (WebRTC, MSE, assets, ws)

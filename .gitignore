@@ -28,6 +28,10 @@ Thumbs.db
 # ── Build artefacts ───────────────────────────────────────────────────────────
 dist/
 build/
+target/
+pikvm-mcp-rs/target/
+__pycache__/
+*.pyc
 *.zip
 
 # ── Temporary scripts (one-off maintenance) ───────────────────────────────────

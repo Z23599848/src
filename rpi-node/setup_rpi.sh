@@ -89,7 +89,15 @@ if [ -f "${SCRIPT_DIR}/bin/pikvm_bridge.py" ]; then
     cp "${SCRIPT_DIR}/bin/pikvm_bridge.py" /usr/local/bin/pikvm_bridge.py
     chmod +x /usr/local/bin/pikvm_bridge.py
 fi
-echo -e "${GREEN}[+] Installed /usr/local/bin/src_server.py${NC}"
+if [ -f "${SCRIPT_DIR}/bin/src_flight_recorder.py" ]; then
+    cp "${SCRIPT_DIR}/bin/src_flight_recorder.py" /usr/local/bin/src_flight_recorder.py
+    chmod +x /usr/local/bin/src_flight_recorder.py
+fi
+if [ -f "${SCRIPT_DIR}/bin/src_wifi_watchdog.py" ]; then
+    cp "${SCRIPT_DIR}/bin/src_wifi_watchdog.py" /usr/local/bin/src_wifi_watchdog.py
+    chmod +x /usr/local/bin/src_wifi_watchdog.py
+fi
+echo -e "${GREEN}[+] Installed /usr/local/bin/src_server.py, flight recorder, and watchdog${NC}"
 
 # 7. Configure USB OTG HID & Network
 echo -e "${BLUE}[*] Configuring USB OTG Descriptors and Udev Rules...${NC}"
@@ -114,6 +122,9 @@ mkdir -p /etc/systemd/system
 cp "${SCRIPT_DIR}/services/ustreamer-h264.service" /etc/systemd/system/ustreamer-h264.service
 cp "${SCRIPT_DIR}/services/go2rtc.service" /etc/systemd/system/go2rtc.service
 cp "${SCRIPT_DIR}/services/src-server.service" /etc/systemd/system/src-server.service
+cp "${SCRIPT_DIR}/services/src-flight-recorder.service" /etc/systemd/system/src-flight-recorder.service
+cp "${SCRIPT_DIR}/services/src-wifi-watchdog.service" /etc/systemd/system/src-wifi-watchdog.service
+cp "${SCRIPT_DIR}/services/pikvm-mcp-rs.service" /etc/systemd/system/pikvm-mcp-rs.service
 
 systemctl daemon-reload
 
@@ -121,6 +132,11 @@ echo -e "${BLUE}[*] Enabling and starting services...${NC}"
 systemctl enable --now ustreamer-h264.service || true
 systemctl enable --now go2rtc.service || true
 systemctl enable --now src-server.service || true
+systemctl enable --now src-flight-recorder.service || true
+systemctl enable --now src-wifi-watchdog.service || true
+if [ -x /usr/local/bin/pikvm-mcp-rs ]; then
+    systemctl enable --now pikvm-mcp-rs.service || true
+fi
 
 if [ "$IS_PIKVM" = true ]; then
     systemctl restart kvmd-otg || true
@@ -164,6 +180,7 @@ echo -e "${GREEN}   SUCCESS! This Raspberry Pi is now fully configured as an SRC
 echo -e "${GREEN}==============================================================================${NC}"
 echo -e "Web Dashboard:  http://$(hostname -I | awk '{print $1}'):8080/"
 echo -e "AI MCP Server:  http://$(hostname -I | awk '{print $1}'):8080/mcp"
+echo -e "Flight Diag:    http://$(hostname -I | awk '{print $1}'):8080/api/diag?format=json"
 echo -e "Direct Video:   http://$(hostname -I | awk '{print $1}'):8080/api/snapshot"
 echo -e "WebRTC Stream:  http://$(hostname -I | awk '{print $1}'):1984/"
 echo -e "To connect Cloudflare Tunnel, see: ${SCRIPT_DIR}/configs/cloudflared-example.yml\n"

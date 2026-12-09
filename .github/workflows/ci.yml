@@ -23,6 +23,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: openai-operator-ui/package-lock.json
+      - name: Universal plugin & HTTP gateway tests
+        working-directory: src-remote-control
+        run: npm test
       - name: Bridge tests
         working-directory: pikvm-agent-bridge
         run: npm test
@@ -85,3 +88,12 @@ jobs:
       - name: Build and check experimental Go daemon
         working-directory: pikvm-livekit-daemon-go
         run: go test ./...
+
+  rust-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test native Rust MCP daemon
+        working-directory: pikvm-mcp-rs
+        run: cargo test

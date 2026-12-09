@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.0] — 2026-12-09
+
+### Added
+- **`pikvm-mcp-rs/` (Native Rust Dual-Node MCP Daemon):** Compiles to a lightweight ARM/Linux binary exposing 10 dual-node MCP tools (`get_system_state`, `exec_target_command`, `exec_bridge_command`, `get_bridge_public_key`, `take_screenshot`, `type_text`, `press_key`, `mouse_click`, `mouse_move`, `get_target_status`), USB-Ethernet (`172.30.30.x`) target discovery, optional `MCP_API_TOKEN` bearer auth, and `SRC_ALLOW_TARGET_EXEC` / `SRC_ALLOW_BRIDGE_EXEC` policy locks.
+- **`src-remote-control/` (Universal Plugin & HTTP/OpenAPI Gateway):** Zero-dependency Node.js client (`src-core.mjs`), offline-resilient stdio MCP server (`src-mcp-server.mjs`), universal Streamable HTTP `/mcp` + OpenAPI 3.1.0 `/v1/*` gateway (`src-http-gateway.mjs`), Antigravity rules/skills, sanitized integration templates (OpenAI Custom GPTs, Responses API, Claude Desktop, LibreChat), and automated test suite (`test-src-plugin.mjs`).
+- **`rpi-node/` Flight Recorder & Resilience Upgrade:**
+  - Upgraded `src_server.py` with `/api/diag` HTML+JSON Flight Recorder view and `/mcp` reverse proxy to `127.0.0.1:8082`.
+  - Added `src_flight_recorder.py` (voltage undervoltage flags, Wi-Fi RSSI/bitrates, gateway/WAN ping, DNS, and `cloudflared` telemetry) and `src_wifi_watchdog.py` (Wi-Fi reassociation, default-route healing, HTTP Date clock-skew recovery, and tunnel supervision).
+  - Added systemd unit files (`pikvm-mcp-rs.service`, `src-flight-recorder.service`, `src-wifi-watchdog.service`, `ustreamer-h264-5fps.service`) and updated `setup_rpi.sh`.
+- **`docs/benchmarks/live-hardware-benchmark-2026-11.md`:** Sanitized report of the 11/11 live dual-node hardware benchmark (`pikvm-mcp-rs v2.0.0`).
+- **CI:** Added `src-remote-control` Node tests and `rust-check` (`cargo test` in `pikvm-mcp-rs`) to `.github/workflows/ci.yml`.
+
+---
+
 ## [Unreleased]
 
 ### Reliability and access fixes — 2026-10-17

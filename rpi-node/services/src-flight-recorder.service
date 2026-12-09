@@ -1,0 +1,13 @@
+[Unit]
+Description=SRC Automatic Diagnostic Flight Recorder
+After=network.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 -u /usr/local/bin/src_flight_recorder.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

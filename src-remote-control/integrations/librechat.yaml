@@ -1,0 +1,22 @@
+# LibreChat MCP configuration snippet for Semantic Remote Control (SRC)
+# Paste under `mcpServers:` in your librechat.yaml
+
+mcpServers:
+  # Option A: Direct Streamable HTTP to your SRC appliance (or authenticated src-http-gateway)
+  src-remote-control-http:
+    type: streamable-http
+    url: https://src.yourdomain.example/mcp
+    # headers:
+    #   Authorization: "Bearer ${GATEWAY_TOKEN}"
+
+  # Option B: Local offline-resilient stdio MCP wrapper (when LibreChat runs on the same host)
+  src-remote-control-stdio:
+    type: stdio
+    command: node
+    args:
+      - "/path/to/src/src-remote-control/server/src-mcp-server.mjs"
+    env:
+      SRC_BASE_URL: "https://src.yourdomain.example"
+      SRC_MCP_URL: "https://src.yourdomain.example/mcp"
+      SRC_MODE: "direct"
+      SRC_TIMEOUT_MS: "20000"

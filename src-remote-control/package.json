@@ -1,0 +1,22 @@
+{
+  "name": "src-remote-control",
+  "version": "1.0.0",
+  "description": "Universal MCP and OpenAPI 3.1.0 REST gateway plugin for Semantic Remote Control (SRC).",
+  "type": "module",
+  "main": "server/src-mcp-server.mjs",
+  "scripts": {
+    "test": "node --test server/test-src-plugin.mjs",
+    "start:mcp": "node server/src-mcp-server.mjs",
+    "start:gateway": "node server/src-http-gateway.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {},
+  "author": "Ali Ganji <aliganji@labxiii.org>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Z23599848/src"
+  }
+}

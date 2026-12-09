@@ -1,0 +1,18 @@
+{
+  "name": "src-remote-control",
+  "displayName": "Semantic Remote Control (SRC)",
+  "description": "Out-of-band HDMI vision, USB HID keyboard/mouse, and fast USB-Ethernet SSH control for your Semantic Remote Control (SRC) PiKVM appliance — usable in Antigravity, OpenAI/ChatGPT, Claude, Cursor, and other MCP/OpenAPI chatbots.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Ali Ganji (LabXIII)",
+    "url": "https://labxiii.org"
+  },
+  "homepage": "https://labxiii.org",
+  "repository": "https://github.com/Z23599848/src",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check whether my SRC hardware node is online and inspect the target machine state",
+    "Capture a live HDMI screenshot from SRC and describe what is currently on the target screen",
+    "Show me how to connect OpenAI ChatGPT or Claude to control my SRC node"
+  ]
+}

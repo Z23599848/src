@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "src-remote-control": {
+      "command": "node",
+      "args": [
+        "/path/to/src/src-remote-control/server/src-mcp-server.mjs"
+      ],
+      "env": {
+        "SRC_BASE_URL": "https://src.yourdomain.example",
+        "SRC_MCP_URL": "https://src.yourdomain.example/mcp",
+        "SRC_MODE": "direct",
+        "SRC_TIMEOUT_MS": "20000",
+        "SRC_API_TOKEN": "REPLACE_WITH_YOUR_SRC_API_TOKEN"
+      }
+    }
+  }
+}

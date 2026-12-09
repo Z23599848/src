@@ -76,13 +76,16 @@ chmod +x setup_rpi.sh
 
 ### What `setup_rpi.sh` Automatically Configures:
 - Installs Python 3, `aiohttp`, `v4l-utils`, and `ustreamer`.
-- Installs the latest ARM release of `go2rtc` for sub-100ms WebRTC streaming.
+- Installs the latest ARM release of `go2rtc` for low-latency WebRTC/MSE streaming.
 - Configures USB OTG HID descriptors (`/etc/kvmd/override.yaml`) for keyboard (`/dev/hidg0`), absolute mouse (`/dev/hidg1`), and relative mouse (`/dev/hidg2`).
-- Deploys the unified production server (`src_server.py`) and standalone bridge (`pikvm_bridge.py`) into `/usr/local/bin/`.
+- Deploys the unified production server (`src_server.py` with `/mcp` proxy and `/api/diag` Flight Recorder UI), `src_flight_recorder.py`, `src_wifi_watchdog.py`, and `pikvm_bridge.py` into `/usr/local/bin/`.
 - Registers and starts the following systemd services:
-  - `ustreamer-h264.service` (Hardware HDMI capture & encoder)
-  - `go2rtc.service` (WebRTC streaming engine on port 1984)
-  - `src-server.service` (Unified KVM & MCP Server on port 8080)
+  - `ustreamer-h264.service` (Hardware HDMI capture & H.264 encoder; optional `ustreamer-h264-5fps.service` profile included)
+  - `go2rtc.service` (WebRTC/MSE streaming engine on port 1984)
+  - `src-server.service` (Unified KVM, Flight Recorder `/api/diag`, and `/mcp` reverse proxy on port 8080)
+  - `src-flight-recorder.service` (Voltage, Wi-Fi RF signal, ping, DNS, and `cloudflared` telemetry recorder)
+  - `src-wifi-watchdog.service` (Wi-Fi reassociation, default-route healing, HTTP date clock-skew recovery, and tunnel watchdog)
+  - `pikvm-mcp-rs.service` (Native Rust dual-node MCP daemon on `127.0.0.1:8082`, enabled automatically once `/usr/local/bin/pikvm-mcp-rs` is built from [`../pikvm-mcp-rs`](../pikvm-mcp-rs/))
 - Performs diagnostic health checks on `/dev/video0`, `/dev/hidg*`, and HTTP endpoints.
 - Re-enables read-only filesystem protection (`ro`) to prevent SD card corruption.
 

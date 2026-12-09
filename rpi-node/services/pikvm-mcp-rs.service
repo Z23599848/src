@@ -1,0 +1,15 @@
+[Unit]
+Description=PiKVM Native Rust Dual-Node MCP Daemon
+After=network.target src-server.service
+
+[Service]
+Type=simple
+User=root
+Environment=MCP_ADDR=127.0.0.1:8082
+EnvironmentFile=-/etc/src-mcp.env
+ExecStart=/usr/local/bin/pikvm-mcp-rs
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
