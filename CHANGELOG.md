@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added systemd unit files (`pikvm-mcp-rs.service`, `src-flight-recorder.service`, `src-wifi-watchdog.service`, `ustreamer-h264-5fps.service`) and updated `setup_rpi.sh`.
 - **`docs/benchmarks/live-hardware-benchmark-2026-11.md`:** Sanitized report of the 11/11 live dual-node hardware benchmark (`pikvm-mcp-rs v2.0.0`).
 - **CI:** Added `src-remote-control` Node tests and `rust-check` (`cargo test` in `pikvm-mcp-rs`) to `.github/workflows/ci.yml`.
+- **Licensing:** Adopted Dual License (**GNU AGPL-3.0-or-later** + **LabXIII Ltd Commercial License**) with [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md), [`NOTICE`](NOTICE), and [`CITATION.cff`](CITATION.cff).
 
 ---
 

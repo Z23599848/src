@@ -2,7 +2,7 @@
 
 **Dual-Node Out-of-Band Hardware AI Orchestration** — giving AI agents (Antigravity, OpenAI ChatGPT / Responses API, Claude Desktop, Cursor, LibreChat) hardware HDMI vision, USB HID keyboard/mouse control, and USB-Ethernet SSH execution over a Raspberry Pi PiKVM appliance.
 
-[![SRC checks](https://github.com/Z23599848/src/actions/workflows/ci.yml/badge.svg)](https://github.com/Z23599848/src/actions/workflows/ci.yml) [MIT licence](LICENSE)
+[![SRC checks](https://github.com/Z23599848/src/actions/workflows/ci.yml/badge.svg)](https://github.com/Z23599848/src/actions/workflows/ci.yml) [AGPL-3.0](LICENSE) + [Commercial License](COMMERCIAL-LICENSE.md)
 
 SRC operates below the target operating system boundary so an agent can diagnose and administer a machine even when in-band SSH, RDP, or networking is unavailable—while still offering fast USB-Ethernet (`172.30.30.x`) headless execution once SSH is bootstrapped.
 
@@ -115,6 +115,15 @@ The Node test suites use local mock services; no PiKVM hardware or paid API keys
 - [Waveshare HDMI to CSI Adapter](https://www.waveshare.com/wiki/HDMI_to_CSI_Adapter) — Hardware video capture
 - [PiKVM v2 Documentation](https://docs.pikvm.org/v2/) — Core KVM software suite
 - [LabXIII Ltd (UK)](https://find-and-update.company-information.service.gov.uk/company/16523432/officers) — Company Affiliation
+
+---
+
+## Licensing & Attribution
+
+Starting with **v2.0**, Semantic Remote Control (SRC) is dual-licensed by **Ali Ganji / LabXIII Ltd (UK)**:
+
+- **Open Source / Academic Research:** [`GNU AGPL-3.0-or-later`](LICENSE) — free to use, study, modify, and cite ([`CITATION.cff`](CITATION.cff), [`NOTICE`](NOTICE)), provided you preserve copyright/attribution notices and release the full source code of any modified or network-hosted derivative under AGPL-3.0.
+- **Commercial / Proprietary / OEM:** [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md) — required for closed-source products, OEM appliances, or hosted commercial services without AGPL-3.0 disclosure obligations. Contact `aliganji@labxiii.org` (<https://labxiii.org>).
 
 ---
 

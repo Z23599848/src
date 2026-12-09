@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: "Semantic Remote Control (SRC): Hardware-Level AI Orchestration"
+message: "If you use or reference Semantic Remote Control (SRC) in academic research or software, please cite it using the metadata below."
+type: software
+authors:
+  - family-names: Ganji
+    given-names: Ali
+    affiliation: "University of Roehampton / LabXIII Ltd"
+    email: "aliganji@labxiii.org"
+repository-code: "https://github.com/Z23599848/src"
+url: "https://labxiii.org"
+license: AGPL-3.0-or-later
+version: "2.0.0"
+date-released: "2026-12-09"
+keywords:
+  - artificial intelligence agents
+  - out-of-band management
+  - pikvm
+  - model context protocol
+  - hardware-level control

@@ -13,6 +13,6 @@
   "dependencies": {},
   "keywords": ["mcp", "pikvm", "kvm", "ai", "agent", "hardware-automation", "air-gapped"],
   "author": "Ali Ganji <aliganji@labxiii.org>",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "repository": { "type": "git", "url": "https://github.com/Z23599848/src" }
 }

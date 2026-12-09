@@ -9,6 +9,8 @@
     "electron:start": "electron .",
     "test": "node --test test/*.test.js"
   },
+  "author": "Ali Ganji <aliganji@labxiii.org>",
+  "license": "AGPL-3.0-or-later",
   "dependencies": {
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
