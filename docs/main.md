@@ -4,7 +4,7 @@
 **Final Year Project**
 
 **Author:** Ali Ganji (Z23599848)  
-**Supervisor:** Dr. Sayed Pouria Talebi  
+**Supervisor:** Dr. Hadis Rezaei  
 **Developed at:** LabXIII Ltd (UK)  
 **Date:** April 2, 2026
 

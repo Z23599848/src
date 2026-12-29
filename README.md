@@ -128,5 +128,5 @@ Starting with **v2.0**, Semantic Remote Control (SRC) is dual-licensed by **Ali 
 ---
 
 *Project Developed by Ali Ganji (Z23599848)*  
-*Supervisor: Dr. Sayed Pouria Talebi*  
+*Supervisor: Dr. Hadis Rezaei*  
 *Developed at: [LabXIII](https://labxiii.org) / LabXIII Ltd (UK)*
