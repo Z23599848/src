@@ -19,7 +19,7 @@ SRC operates below the target operating system boundary so an agent can diagnose
 | [`open-operator-pikvm-mcp`](open-operator-pikvm-mcp/) | Stdio MCP server exposing 13 PiKVM tools through `pikvm-agent-bridge` |
 | [`openai-operator-ui`](openai-operator-ui/) | Token-protected browser/Electron Operator UI for supervised visual interaction with safe-stop cancellation |
 | [`pikvm-livekit-daemon-go`](pikvm-livekit-daemon-go/) | Experimental LiveKit transport prototype (video track is a stub) |
-| [`docs`](docs/) | Academic LaTeX dissertation, design notes, and [live dual-node benchmark report](docs/benchmarks/live-hardware-benchmark-2026-11.md) |
+| [`docs`](docs/) | Academic LaTeX dissertation, design notes, [research & architecture posters (HTML & A1 PDF)](docs/poster/), and [live dual-node benchmark report](docs/benchmarks/live-hardware-benchmark-2026-11.md) |
 
 ---
 
